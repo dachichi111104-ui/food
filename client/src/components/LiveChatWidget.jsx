@@ -5,6 +5,8 @@ import { listMyShopOrders } from "../services/shopOrder.service";
 import { listMyOrders } from "../services/order.service";
 import { listMyShipments } from "../services/shipment.service";
 import { useAuth } from "../context/AuthContext";
+import { useRealtime } from "../context/RealtimeContext";
+import useLiveRefresh from "../hooks/useLiveRefresh";
 import { statusOf, orderCode } from "../utils/order";
 
 const CLOSED = ["COMPLETED", "DELIVERED", "CANCELLED", "REFUNDING", "REFUNDED"];
@@ -69,6 +71,14 @@ const ChatWindow = ({ user, onClose }) => {
   const [errorMessage, setErrorMessage] = useState("");
   const endRef = useRef(null);
   const requestRef = useRef(0);
+  const { unreadMessages, refreshUnread } = useRealtime();
+
+  /* Số tin chưa đọc của một kênh / một hội thoại */
+  const unreadFor = (orderId, fromRole) =>
+    unreadMessages.orders
+      .filter((u) => (!orderId || u.order_id === orderId || u.parent_order_id === orderId) && (!fromRole || u.from_role === fromRole))
+      .reduce((sum, u) => sum + u.count, 0);
+  const channelUnread = (key) => (key === "admin" ? unreadMessages.support : unreadFor(null, key));
 
   const supportChannel = !isAdmin && channel === "admin";
   const needsSelection = !supportChannel;
@@ -104,6 +114,7 @@ const ChatWindow = ({ user, onClose }) => {
       const data = await getMessages(params);
       if (requestId !== requestRef.current) return;
       setMessages(data.messages || []);
+      refreshUnread();
     } catch (err) {
       if (requestId === requestRef.current) setErrorMessage(err.response?.data?.message || "Không thể tải tin nhắn");
     }
@@ -111,17 +122,17 @@ const ChatWindow = ({ user, onClose }) => {
 
   useEffect(() => {
     loadList();
-    const timer = setInterval(loadList, 15000);
-    return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
     setMessages([]);
     setErrorMessage("");
     fetchMessages();
-    const timer = setInterval(() => !document.hidden && fetchMessages(), 3500);
-    return () => clearInterval(timer);
   }, [channel, selectedId]);
+
+  // Tin mới đến ngay qua kết nối thời gian thực; hỏi định kỳ chỉ để dự phòng
+  useLiveRefresh(fetchMessages, ["message"], 15000);
+  useLiveRefresh(loadList, ["message", "order"], 30000);
 
   const lastId = messages[messages.length - 1]?._id;
   useEffect(() => {
@@ -195,6 +206,7 @@ const ChatWindow = ({ user, onClose }) => {
                   borderBottom: active ? "2px solid var(--color-primary)" : "2px solid transparent",
                 }}>
                 <Icon size={13} /> {label}
+                {!active && channelUnread(key) > 0 && <span className="badge badge-danger" style={{ fontSize: 10, padding: "0 5px" }}>{channelUnread(key)}</span>}
               </button>
             );
           })}
@@ -210,10 +222,13 @@ const ChatWindow = ({ user, onClose }) => {
             {isAdmin
               ? threads.map((t) => (
                   <option key={t.user_id} value={t.user_id}>
-                    {t.needs_reply ? "● " : ""}{t.user_name} ({ROLE_LABEL[t.user_role]}) — {t.last_text.slice(0, 30)}
+                    {t.unread ? `(${t.unread}) ` : t.needs_reply ? "● " : ""}{t.user_name} ({ROLE_LABEL[t.user_role]}) — {t.last_text.slice(0, 30)}
                   </option>
                 ))
-              : orders.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+              : orders.map((o) => {
+                  const n = unreadFor(o.id);
+                  return <option key={o.id} value={o.id}>{n ? `(${n} mới) ` : ""}{o.label}</option>;
+                })}
           </select>
         </div>
       )}
@@ -279,42 +294,13 @@ const ChatWindow = ({ user, onClose }) => {
   );
 };
 
-const LiveChatWidget = () => {
+const LiveChatWidget = ({ onClose }) => {
   const { user } = useAuth();
-  const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    const openChat = () => setOpen(true);
-    const closeChat = (e) => e.detail !== "live" && setOpen(false);
-    window.addEventListener("foodgo:open-live-chat", openChat);
-    window.addEventListener("foodgo:chat-opened", closeChat);
-    return () => {
-      window.removeEventListener("foodgo:open-live-chat", openChat);
-      window.removeEventListener("foodgo:chat-opened", closeChat);
-    };
-  }, []);
-
-  // Chỉ mở một khung chat tại một thời điểm
-  useEffect(() => {
-    if (open) window.dispatchEvent(new CustomEvent("foodgo:chat-opened", { detail: "live" }));
-  }, [open]);
-
   if (!user) return null;
 
   return (
-    <div style={{ position: "fixed", bottom: 24, right: open ? 24 : 92, zIndex: open ? 1550 : 1500 }}>
-      {open ? (
-        <ChatWindow key={user.id} user={user} onClose={() => setOpen(false)} />
-      ) : (
-        <button
-          onClick={() => setOpen(true)}
-          style={{ width: 56, height: 56, borderRadius: "50%", background: "linear-gradient(135deg, #1A365D 0%, #2B6CB0 100%)", color: "#fff", border: "none", boxShadow: "0 8px 24px rgba(26, 54, 93, 0.35)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
-          title="Chat trực tiếp"
-          aria-label="Mở chat trực tiếp"
-        >
-          <MessageCircle size={24} color="#fff" />
-        </button>
-      )}
+    <div style={{ position: "fixed", bottom: 24, right: 24, zIndex: 1550 }}>
+      <ChatWindow key={user.id} user={user} onClose={onClose} />
     </div>
   );
 };

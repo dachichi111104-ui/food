@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
-import { listAllVouchers, createVoucher, deleteVoucher } from "../../services/voucher.service";
+import { listAllVouchers, createVoucher, updateVoucher, deleteVoucher } from "../../services/voucher.service";
 import { listPublicShops } from "../../services/shop.service";
-import { Ticket, Plus, Trash2, Tag, Calendar, AlertCircle, CheckCircle2, Loader2, X, Store, Percent, DollarSign, Globe } from "lucide-react";
+import { Ticket, Plus, Trash2, Pencil, Eye, EyeOff, AlertCircle, CheckCircle2, Loader2, X, Store, Globe } from "lucide-react";
 
 /** Định dạng cho input datetime-local theo giờ của máy */
 const toLocalInput = (date) =>
@@ -17,6 +17,7 @@ const VoucherManagement = () => {
 
   /* Modal state */
   const [showModal, setShowModal] = useState(false);
+  const [editingId, setEditingId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
   /* Form state */
@@ -53,7 +54,32 @@ const VoucherManagement = () => {
     fetchData();
   }, []);
 
+  const openEditModal = (v) => {
+    setEditingId(v._id);
+    setCode(v.code);
+    setDiscountType(v.discount_type);
+    setDiscountValue(v.discount_value);
+    setMinOrderAmount(v.min_order_amount || 0);
+    setMaxDiscountAmount(v.max_discount_amount || "");
+    setValidFrom(toLocalInput(new Date(v.valid_from)));
+    setValidTo(toLocalInput(new Date(v.valid_to)));
+    setUsageLimit(v.usage_limit || "");
+    setShopId(v.shop_id || "");
+    setShowModal(true);
+  };
+
+  const toggleActive = async (v) => {
+    setError("");
+    try {
+      await updateVoucher(v._id, { is_active: !v.is_active });
+      fetchData();
+    } catch (err) {
+      setError(err.response?.data?.message || "Không đổi được trạng thái voucher");
+    }
+  };
+
   const openAddModal = () => {
+    setEditingId(null);
     setCode("");
     setDiscountType("PERCENT");
     setDiscountValue(10);
@@ -87,8 +113,9 @@ const VoucherManagement = () => {
         shop_id: shopId ? shopId : null,
       };
 
-      await createVoucher(payload);
-      setSuccessMsg("Tạo mã Voucher thành công!");
+      if (editingId) await updateVoucher(editingId, payload);
+      else await createVoucher(payload);
+      setSuccessMsg(editingId ? "Đã cập nhật Voucher." : "Tạo mã Voucher thành công!");
       setShowModal(false);
       fetchData();
       setTimeout(() => setSuccessMsg(""), 3000);
@@ -186,8 +213,8 @@ const VoucherManagement = () => {
                         </div>
                       </div>
 
-                      <span className={`badge ${isExpired ? "badge-danger" : "badge-success"}`} style={{ fontSize: 11 }}>
-                        {isExpired ? "Hết hạn" : "Khả dụng"}
+                      <span className={`badge ${isExpired ? "badge-danger" : v.is_active ? "badge-success" : "badge-warning"}`} style={{ fontSize: 11 }}>
+                        {isExpired ? "Hết hạn" : v.is_active ? "Khả dụng" : "Đang tắt"}
                       </span>
                     </div>
 
@@ -215,13 +242,21 @@ const VoucherManagement = () => {
                     </div>
                   </div>
 
-                  <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
+                    <button onClick={() => toggleActive(v)} className="btn btn-outline btn-sm"
+                      style={{ fontSize: 12, display: "inline-flex", alignItems: "center", gap: 5, marginRight: "auto" }}>
+                      {v.is_active ? <><EyeOff size={13} /> Tắt</> : <><Eye size={13} /> Bật</>}
+                    </button>
+                    <button onClick={() => openEditModal(v)} className="btn btn-outline btn-sm"
+                      style={{ fontSize: 12, display: "inline-flex", alignItems: "center", gap: 5 }}>
+                      <Pencil size={13} /> Sửa
+                    </button>
                     <button
                       onClick={() => handleDelete(v._id, v.code)}
                       className="btn btn-outline btn-sm"
                       style={{ color: "var(--color-danger)", borderColor: "var(--color-danger)", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 5 }}
                     >
-                      <Trash2 size={13} /> Xóa Voucher
+                      <Trash2 size={13} /> Xóa
                     </button>
                   </div>
                 </div>
@@ -236,7 +271,7 @@ const VoucherManagement = () => {
             <div className="logout-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520, textAlign: "left" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
                 <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
-                  <Ticket size={20} color="var(--color-primary)" /> Tạo Mã Giảm Giá Voucher (AF1)
+                  <Ticket size={20} color="var(--color-primary)" /> {editingId ? "Sửa Voucher" : "Tạo Mã Giảm Giá Voucher"}
                 </h3>
                 <button onClick={() => setShowModal(false)} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-muted)" }}>
                   <X size={20} />
@@ -354,7 +389,7 @@ const VoucherManagement = () => {
                 <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 16 }}>
                   <button type="button" className="btn btn-outline" onClick={() => setShowModal(false)}>Hủy</button>
                   <button type="submit" className="btn btn-primary" disabled={submitting}>
-                    {submitting ? "Đang tạo..." : "Lưu Voucher"}
+                    {submitting ? "Đang lưu..." : editingId ? "Cập nhật Voucher" : "Lưu Voucher"}
                   </button>
                 </div>
               </form>

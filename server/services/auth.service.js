@@ -5,6 +5,7 @@ const { User, Cart } = require("../models");
 const { signToken } = require("../utils/jwt.util");
 const ApiError = require("../utils/ApiError");
 const emailService = require("./email.service");
+const { notifySoon, adminIds } = require("./notification.service");
 
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
@@ -15,39 +16,33 @@ const register = async ({ name, email, password, role, phone }) => {
   }
 
   const password_hash = await bcrypt.hash(password, 10);
-  const verification_token = crypto.randomBytes(32).toString("hex");
 
+  // Không yêu cầu xác thực email: đăng ký xong dùng được ngay
   const user = await User.create({
     name,
     email,
     password_hash,
     role: role || "buyer",
     phone,
-    is_verified: false,
-    verification_token,
+    is_verified: true,
+    // Tài xế mới phải được Admin duyệt trước khi nhận đơn
+    shipper_status: role === "shipper" ? "pending" : undefined,
   });
 
   if (user.role === "buyer") {
     await Cart.create({ user_id: user._id });
   }
 
-  // Gửi email xác thực
-  const clientUrl = process.env.CLIENT_URL || "http://localhost:5173";
-  const verifyUrl = `${clientUrl}/verify-email?token=${verification_token}`;
-
-  const html = `
-    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; borderRadius: 8px;">
-      <h2 style="color: #1A365D;">Xác thực tài khoản FoodGo</h2>
-      <p>Xin chào <strong>${user.name}</strong>,</p>
-      <p>Cảm ơn bạn đã đăng ký tài khoản tại FoodGo. Vui lòng bấm vào nút bên dưới để xác thực địa chỉ email của bạn:</p>
-      <div style="margin: 24px 0;">
-        <a href="${verifyUrl}" style="background-color: #2B6CB0; color: white; padding: 12px 24px; text-decoration: none; border-radius: 4px; font-weight: bold; display: inline-block;">Xác thực tài khoản</a>
-      </div>
-      <p style="font-size: 12px; color: #718096;">Hoặc copy đường dẫn sau dán vào trình duyệt: <br><a href="${verifyUrl}">${verifyUrl}</a></p>
-    </div>
-  `;
-
-  emailService.sendMail(user.email, "[FoodGo] Xác thực tài khoản của bạn", html);
+  if (user.role === "shipper") {
+    adminIds().then((ids) =>
+      notifySoon(ids, {
+        type: "shipper_pending",
+        title: "Tài xế mới chờ duyệt",
+        body: `${user.name} vừa đăng ký làm tài xế.`,
+        url: "/admin/shippers",
+      })
+    );
+  }
 
   const token = signToken({ id: user._id, role: user.role });
   return { user: sanitizeUser(user), token };
@@ -172,17 +167,6 @@ const changePassword = async (userId, { currentPassword, newPassword }) => {
   user.password_hash = await bcrypt.hash(newPassword, 10);
   await user.save();
 
-  // Gửi email cảnh báo bảo mật
-  const html = `
-    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; borderRadius: 8px;">
-      <h2 style="color: #C53030;">⚠️ Cảnh báo bảo mật: Thay đổi mật khẩu</h2>
-      <p>Xin chào <strong>${user.name}</strong>,</p>
-      <p>Mật khẩu cho tài khoản FoodGo của bạn vừa được thay đổi thành công vào lúc ${new Date().toLocaleString("vi-VN")}.</p>
-      <p style="color: #718096;">Nếu bạn không thực hiện hành động này, vui lòng liên hệ ngay với bộ phận hỗ trợ của chúng tôi để bảo vệ tài khoản.</p>
-    </div>
-  `;
-  emailService.sendMail(user.email, "[FoodGo Security] Mật khẩu tài khoản đã thay đổi", html);
-
   return { message: "Đổi mật khẩu thành công" };
 };
 
@@ -282,6 +266,7 @@ const sanitizeUser = (user) => ({
   avatar_url: user.avatar_url || "",
   is_active: user.is_active,
   is_verified: user.is_verified || false,
+  shipper_status: user.role === "shipper" ? user.shipper_status || "approved" : undefined,
   provider: user.provider || "local",
   createdAt: user.createdAt,
 });

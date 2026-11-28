@@ -4,7 +4,7 @@ import { listMyOrders, reorder } from "../../services/order.service";
 import { createPayment } from "../../services/payment.service";
 import { useCart } from "../../context/CartContext";
 import { statusOf, orderCode } from "../../utils/order";
-import usePolling from "../../hooks/usePolling";
+import useLiveRefresh from "../../hooks/useLiveRefresh";
 import {
   ClipboardList,
   ChevronRight,
@@ -58,7 +58,7 @@ const OrderHistory = () => {
     fetchOrders();
   }, [limit]);
 
-  usePolling(fetchOrders, 20000);
+  useLiveRefresh(fetchOrders, ["order"], 60000);
 
   const handleRetryPayment = async (orderId) => {
     setPayingOrderId(orderId);

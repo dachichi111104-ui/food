@@ -1,4 +1,7 @@
-const { Shop, Category, ShopOrder, Order, OrderItem, User } = require("../models");
+const { Shop, Category, ShopOrder, Order, OrderItem, User, PaymentTransaction } = require("../models");
+const vnpayService = require("./vnpay.service");
+const orderEvents = require("./orderEvents.service");
+const { notifySoon } = require("./notification.service");
 const { canTransition } = require("../utils/orderStateMachine");
 const ApiError = require("../utils/ApiError");
 
@@ -19,8 +22,21 @@ const approveShop = async (shopId, status) => {
   const shop = await Shop.findById(shopId);
   if (!shop) throw new ApiError(404, "Shop not found");
 
-  shop.status = status; // "approved" | "rejected"
+  shop.status = status;
   await shop.save();
+
+  const text = {
+    approved: "đã được duyệt và đang mở bán",
+    rejected: "bị từ chối, hãy cập nhật hồ sơ và gửi lại",
+    suspended: "đang bị tạm khóa",
+    hidden: "đang bị ẩn khỏi trang người mua",
+  }[status];
+  notifySoon(shop.user_id, {
+    type: "shop_status",
+    title: "Trạng thái quán thay đổi",
+    body: `Quán "${shop.name}" ${text}.`,
+    url: "/seller/shop",
+  });
   return shop;
 };
 
@@ -115,7 +131,77 @@ const markRefunded = async (shopOrderId, note) => {
   shopOrder.payment_status = "REFUNDED";
   await shopOrder.save();
   await Order.findByIdAndUpdate(shopOrder.order_id, { payment_status: "REFUNDED" });
+  orderEvents.emit(shopOrder._id, "refunded");
   return shopOrder;
+};
+
+/** Ngày tạo giao dịch gốc theo định dạng VNPay (giao dịch cũ suy ra từ mã tham chiếu) */
+const originalCreateDate = (transaction) => {
+  if (transaction.vnp_create_date) return transaction.vnp_create_date;
+  const stamp = Number(transaction.gateway_transaction_ref.split("_")[1]);
+  return vnpayService.vnpayDate(Number.isFinite(stamp) ? new Date(stamp) : transaction.createdAt);
+};
+
+/**
+ * Gọi API hoàn tiền của VNPay cho đơn đang chờ hoàn. Thành công thì đóng đơn hoàn tiền;
+ * thất bại thì giữ nguyên để thử lại hoặc xử lý thủ công.
+ */
+const refundViaVnpay = async (shopOrderId, admin, ipAddr) => {
+  const shopOrder = await ShopOrder.findById(shopOrderId);
+  if (!shopOrder) throw new ApiError(404, "Không tìm thấy đơn hàng");
+  if (shopOrder.status !== "REFUNDING") {
+    throw new ApiError(400, "Đơn chưa ở trạng thái chờ hoàn tiền");
+  }
+
+  const success = { order_id: shopOrder.order_id, method: "VNPAY", status: "SUCCESS" };
+  // Giữ chỗ giao dịch để không gửi 2 yêu cầu hoàn cùng lúc
+  const transaction = await PaymentTransaction.findOneAndUpdate(
+    { ...success, "refund.status": { $nin: ["PENDING", "SUCCESS"] } },
+    { $set: { refund: { status: "PENDING", requested_by: admin.id, requested_at: new Date() } } },
+    { new: true, sort: { createdAt: -1 } }
+  );
+  if (!transaction) {
+    const exists = await PaymentTransaction.exists(success);
+    throw new ApiError(
+      exists ? 409 : 400,
+      exists
+        ? "Yêu cầu hoàn tiền cho giao dịch này đang được xử lý hoặc đã hoàn"
+        : "Đơn này không có giao dịch VNPay thành công, hãy hoàn tiền thủ công"
+    );
+  }
+
+  const adminUser = await User.findById(admin.id, { name: 1 });
+  let result;
+  try {
+    result = await vnpayService.refundTransaction({
+      txnRef: transaction.gateway_transaction_ref,
+      amount: transaction.amount,
+      transactionNo: transaction.vnp_transaction_no || transaction.raw_response?.vnp_TransactionNo,
+      transactionDate: originalCreateDate(transaction),
+      createBy: adminUser?.email || String(admin.id),
+      ipAddr,
+    });
+  } catch (err) {
+    await PaymentTransaction.updateOne(
+      { _id: transaction._id },
+      { "refund.status": "FAILED", "refund.message": err.message }
+    );
+    throw err;
+  }
+
+  await PaymentTransaction.updateOne(
+    { _id: transaction._id },
+    {
+      "refund.status": result.ok ? "SUCCESS" : "FAILED",
+      "refund.request_id": result.requestId,
+      "refund.response_code": result.code,
+      "refund.message": result.message,
+    }
+  );
+  if (!result.ok) {
+    throw new ApiError(502, `VNPay chưa hoàn được tiền (mã ${result.code}): ${result.message}`);
+  }
+  return markRefunded(shopOrderId, `Hoàn tự động qua VNPay (mã yêu cầu ${result.requestId.slice(0, 12)})`);
 };
 
 /**
@@ -247,5 +333,6 @@ module.exports = {
   listAllOrders,
   markRefunding,
   markRefunded,
+  refundViaVnpay,
   getStats,
 };

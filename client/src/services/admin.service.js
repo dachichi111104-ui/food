@@ -19,6 +19,11 @@ export const resolveReport = (id, resolution_note) =>
   api.patch(`/reports/${id}/resolve`, { resolution_note }).then((r) => r.data);
 
 // Orders + refund
+export const refundViaVnpay = (shopOrderId) =>
+  api.post(`/admin/shop-orders/${shopOrderId}/refund-vnpay`).then((r) => r.data);
+export const listShippers = (params) => api.get("/admin/shippers", { params }).then((r) => r.data);
+export const setShipperStatus = (id, status) =>
+  api.patch(`/admin/shippers/${id}`, { status }).then((r) => r.data);
 export const listAllOrders = (params) => api.get("/admin/orders", { params }).then((r) => r.data);
 export const markRefunding = (shopOrderId) =>
   api.patch(`/admin/shop-orders/${shopOrderId}/refunding`).then((r) => r.data);

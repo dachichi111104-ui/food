@@ -65,6 +65,9 @@ const DEFAULT_FORM = {
   address: "Nguyễn Huệ, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh",
   latitude: null,
   longitude: null,
+  open_time: "",
+  close_time: "",
+  is_paused: false,
 };
 
 const CreateShop = () => {
@@ -158,6 +161,9 @@ const CreateShop = () => {
       address: shop.address || "",
       latitude: shop.latitude ?? null,
       longitude: shop.longitude ?? null,
+      open_time: shop.open_time || "",
+      close_time: shop.close_time || "",
+      is_paused: Boolean(shop.is_paused),
     });
     setLogoFile(null);
     setLogoPreview(shop.logo_url || null);
@@ -183,6 +189,9 @@ const CreateShop = () => {
     fd.append("ward", form.ward);
     fd.append("street", form.street);
     fd.append("house_number", form.house_number || "");
+    fd.append("open_time", form.open_time);
+    fd.append("close_time", form.close_time);
+    fd.append("is_paused", form.is_paused);
     if (form.latitude != null && form.longitude != null) {
       fd.append("latitude", form.latitude);
       fd.append("longitude", form.longitude);
@@ -455,6 +464,14 @@ const CreateShop = () => {
                     </div>
                   </div>
 
+                  <p className="text-muted" style={{ fontSize: 12.5, marginBottom: 10 }}>
+                    {s.is_paused
+                      ? "⏸ Đang tạm nghỉ"
+                      : s.open_time
+                      ? `🕒 Mở cửa ${s.open_time} - ${s.close_time}`
+                      : "🕒 Bán cả ngày"}
+                  </p>
+
                   {s.latitude == null && (
                     <div className="alert alert-warning" style={{ fontSize: 12, marginBottom: 10 }}>
                       Chưa ghim vị trí trên bản đồ. Bấm "Sửa thông tin" để ghim, giúp khách xem đường đi và tính phí giao theo km.
@@ -701,6 +718,28 @@ const CreateShop = () => {
                   style={{ resize: "vertical" }}
                 />
               </div>
+
+              <hr className="divider-dashed" style={{ margin: "4px 0" }} />
+              <div style={{ fontWeight: 700, fontSize: 14 }}>Giờ bán hàng</div>
+              <div className="form-row">
+                <div className="field">
+                  <label htmlFor="open-time">Giờ mở cửa</label>
+                  <input id="open-time" type="time" className="input" value={form.open_time} required={Boolean(form.close_time)}
+                    onChange={(e) => setForm({ ...form, open_time: e.target.value })} />
+                </div>
+                <div className="field">
+                  <label htmlFor="close-time">Giờ đóng cửa</label>
+                  <input id="close-time" type="time" className="input" value={form.close_time} required={Boolean(form.open_time)}
+                    onChange={(e) => setForm({ ...form, close_time: e.target.value })} />
+                </div>
+              </div>
+              <p className="text-muted" style={{ fontSize: 12, margin: "-6px 0 0" }}>
+                Để trống cả hai nếu bán cả ngày. Giờ đóng nhỏ hơn giờ mở nghĩa là bán qua đêm.
+              </p>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, fontWeight: 600, cursor: "pointer" }}>
+                <input type="checkbox" checked={form.is_paused} onChange={(e) => setForm({ ...form, is_paused: e.target.checked })} />
+                Tạm nghỉ (ngừng nhận đơn cho đến khi bỏ chọn)
+              </label>
 
               <hr className="divider-dashed" style={{ margin: "4px 0" }} />
               <div style={{ fontWeight: 700, fontSize: 14 }}>Địa chỉ kinh doanh quán ăn</div>

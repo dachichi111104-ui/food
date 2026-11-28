@@ -108,6 +108,7 @@ const Cart = () => {
   const selectedItems = items.filter((i) => selection.itemIds.includes(i.item_id));
   const selectedSubtotal = selectedItems.reduce((sum, i) => sum + (i.line_total || 0), 0);
   const selectedShopName = groups.find((g) => g.id === selection.shopId)?.name;
+  const selectedClosed = selectedItems[0]?.shop?.is_open === false;
 
   return (
     <div style={{ background: "var(--color-bg)", minHeight: "60vh", padding: "40px 0 64px" }}>
@@ -149,7 +150,8 @@ const Cart = () => {
                 const availableIds = group.items.filter((i) => i.is_available).map((i) => i.item_id);
                 const isActive = selection.shopId === group.id && selection.itemIds.length > 0;
                 const allSelected = isActive && availableIds.every((id) => selection.itemIds.includes(id));
-                const orderable = availableIds.length > 0;
+                const closed = group.items[0].shop?.is_open === false;
+                const orderable = availableIds.length > 0 && !closed;
 
                 return (
                   <div key={group.id} className={`card card-body cart-shop${isActive ? " is-selected" : ""}`} style={{ padding: 20 }}>
@@ -179,6 +181,7 @@ const Cart = () => {
                       )}
                       <span className="text-muted" style={{ fontSize: 12 }}>({group.items.length} món)</span>
                       {isActive && <span className="badge badge-primary" style={{ fontSize: 11 }}>Đang chọn</span>}
+                      {closed && <span className="badge badge-danger" style={{ fontSize: 11 }}>{group.items[0].shop.closed_reason}</span>}
                       {orderable && (
                         <button
                           type="button"
@@ -282,11 +285,11 @@ const Cart = () => {
               </div>
               <button
                 className="btn btn-primary btn-block btn-lg"
-                disabled={selectedItems.length === 0 || updatingId !== null}
+                disabled={selectedItems.length === 0 || selectedClosed || updatingId !== null}
                 onClick={() => goCheckout(selection.shopId, selection.itemIds)}
                 style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}
               >
-                Tiến hành thanh toán ({selectedItems.length}) <ChevronRight size={17} />
+                {selectedClosed ? "Quán đang đóng cửa" : <>Tiến hành thanh toán ({selectedItems.length}) <ChevronRight size={17} /></>}
               </button>
               <Link to="/" style={{ display: "block", textAlign: "center", marginTop: 14, fontSize: 13, color: "var(--color-muted)", textDecoration: "none" }}>
                 ← Tiếp tục mua sắm

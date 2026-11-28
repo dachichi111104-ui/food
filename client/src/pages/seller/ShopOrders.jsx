@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { listMyShopOrders, startPreparing, markReady, handToShipper, cancelShopOrder } from "../../services/shopOrder.service";
 import DashboardLayout from "../../components/DashboardLayout";
 import { getMyShops } from "../../services/shop.service";
-import usePolling from "../../hooks/usePolling";
+import useLiveRefresh from "../../hooks/useLiveRefresh";
 import { orderTotal, orderCode, money, isPaid } from "../../utils/order";
 import { AlertCircle, Package, ChefHat, Bike, XCircle, Eye, User, Phone, MapPin, CreditCard, X, Check } from "lucide-react";
 
@@ -83,7 +83,7 @@ const ShopOrders = () => {
   useEffect(() => { fetchOrders(); }, [filterStatus, shopFilter]);
 
   // Tự nhận đơn mới mà không cần tải lại trang
-  usePolling(() => fetchOrders({ silent: true }), 15000);
+  useLiveRefresh(() => fetchOrders({ silent: true }), ["order"], 30000);
 
   const handleAction = async (fn, id) => {
     setActionLoading(id);

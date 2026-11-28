@@ -27,5 +27,13 @@ const listThreads = async (req, res, next) => {
   }
 };
 
-module.exports = { sendMessage, listMessages, listThreads };
+const unread = async (req, res, next) => {
+  try {
+    res.status(200).json(await messageService.unreadSummary(req.user.id, req.user.role));
+  } catch (err) {
+    next(err);
+  }
+};
+
+module.exports = { sendMessage, listMessages, listThreads, unread };
 

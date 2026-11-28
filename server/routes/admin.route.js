@@ -25,5 +25,10 @@ router.get("/orders", adminController.listAllOrders);
 // Refund thủ công
 router.patch("/shop-orders/:id/refunding", adminController.markRefunding);
 router.patch("/shop-orders/:id/refunded", refundRules, adminController.markRefunded);
+router.post("/shop-orders/:id/refund-vnpay", adminController.refundViaVnpay);
+
+// Duyệt / khóa tài xế
+router.get("/shippers", adminController.listShippers);
+router.patch("/shippers/:id", adminController.setShipperStatus);
 
 module.exports = router;

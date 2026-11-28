@@ -1,6 +1,24 @@
 const { Shop, Product, ProductVariant, ShopOrder } = require("../models");
 const ApiError = require("../utils/ApiError");
 const { parseLocation } = require("../utils/geo");
+const { TIME_PATTERN, isShopOpen, withOpenState } = require("../utils/shopHours");
+const { notifySoon, adminIds } = require("./notification.service");
+
+/** Giờ mở/đóng cửa và công tắc tạm nghỉ (giá trị có thể đến từ FormData) */
+const hourFields = (data) => {
+  const fields = {};
+  if (data.open_time !== undefined || data.close_time !== undefined) {
+    const open_time = String(data.open_time || "").trim();
+    const close_time = String(data.close_time || "").trim();
+    const bothEmpty = !open_time && !close_time;
+    if (!bothEmpty && !(TIME_PATTERN.test(open_time) && TIME_PATTERN.test(close_time))) {
+      throw new ApiError(400, "Nhập đủ giờ mở cửa và đóng cửa theo dạng HH:MM, hoặc để trống cả hai");
+    }
+    Object.assign(fields, { open_time, close_time });
+  }
+  if (data.is_paused !== undefined) fields.is_paused = String(data.is_paused) === "true";
+  return fields;
+};
 
 /** Toạ độ gửi lên (nếu có) -> trường latitude/longitude của quán */
 const locationFields = (data) => {
@@ -20,10 +38,15 @@ const createShop = async (userId, data) => {
     street: data.street,
     house_number: data.house_number,
     ...locationFields(data),
+    ...hourFields(data),
     logo_url: data.logo_url,
     cover_url: data.cover_url,
     status: "pending", // Quán mới tạo luôn ở trạng thái chờ Admin duyệt
   });
+
+  adminIds().then((ids) =>
+    notifySoon(ids, { type: "shop_pending", title: "Quán mới chờ duyệt", body: shop.name, url: "/admin/shops" })
+  );
 
   return shop;
 };
@@ -62,6 +85,7 @@ const updateMyShop = async (userId, data, shopId = null) => {
   if (data.street !== undefined) shop.street = data.street;
   if (data.house_number !== undefined) shop.house_number = data.house_number;
   shop.set(locationFields(data));
+  shop.set(hourFields(data));
   if (data.logo_url) shop.logo_url = data.logo_url;
   if (data.cover_url) shop.cover_url = data.cover_url;
 
@@ -86,7 +110,7 @@ const getPublicShop = async (shopId) => {
     status: "COMPLETED",
   });
 
-  return { ...shop.toObject(), order_count };
+  return { ...withOpenState(shop), order_count };
 };
 
 /**
@@ -165,6 +189,7 @@ const listPublicShops = async ({ search, city, category_id, page = 1, limit = 20
     const list = prices[String(s._id)] || [];
     return {
       ...s,
+      is_open: isShopOpen(s),
       order_count: orderCountMap[s._id.toString()] || 0,
       min_price: list.length ? Math.min(...list) : 0,
       avg_price: list.length ? Math.round(list.reduce((a, b) => a + b, 0) / list.length) : 0,

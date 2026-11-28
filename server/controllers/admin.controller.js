@@ -1,4 +1,32 @@
 const adminService = require("../services/admin.service");
+const shipperService = require("../services/shipper.service");
+
+const refundViaVnpay = async (req, res, next) => {
+  try {
+    const ip = req.ip || "127.0.0.1";
+    const shopOrder = await adminService.refundViaVnpay(req.params.id, req.user, ip);
+    res.status(200).json({ shopOrder });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const listShippers = async (req, res, next) => {
+  try {
+    res.status(200).json({ shippers: await shipperService.listShippers(req.query) });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const setShipperStatus = async (req, res, next) => {
+  try {
+    const shipper = await shipperService.setStatus(req.params.id, req.body.status);
+    res.status(200).json({ shipper });
+  } catch (err) {
+    next(err);
+  }
+};
 
 const listShopsForReview = async (req, res, next) => {
   try {
@@ -73,6 +101,9 @@ const getStats = async (req, res, next) => {
 };
 
 module.exports = {
+  refundViaVnpay,
+  listShippers,
+  setShipperStatus,
   listShopsForReview,
   approveShop,
   updateCategory,

@@ -202,7 +202,7 @@ const Checkout = () => {
   const shippingFee = group.shipping_fee;
   const discount = appliedVoucher ? appliedVoucher.discount_amount : 0;
   const finalTotal = Math.max(0, subtotal + shippingFee - discount);
-  const canOrder = Boolean(selectedAddress) && !group.out_of_range && !quoting;
+  const canOrder = Boolean(selectedAddress) && !group.out_of_range && group.shop_open !== false && !quoting;
 
   const radio = (active) => ({
     width: 20, height: 20, borderRadius: "50%", flexShrink: 0, background: "#fff",
@@ -478,6 +478,11 @@ const Checkout = () => {
                 <span className="text-price" style={{ fontSize: 24 }}>{finalTotal.toLocaleString()}đ</span>
               </div>
 
+              {group.shop_open === false && (
+                <div className="alert alert-error" style={{ marginBottom: 14, fontSize: 13 }}>
+                  {group.closed_reason}. Món vẫn được giữ trong giỏ để bạn đặt sau.
+                </div>
+              )}
               {group.out_of_range && (
                 <div className="alert alert-error" style={{ marginBottom: 14, fontSize: 13 }}>
                   Địa chỉ cách quán {group.distance_km} km, vượt phạm vi giao {group.max_delivery_km} km.

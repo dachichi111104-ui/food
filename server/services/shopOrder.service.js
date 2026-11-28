@@ -3,6 +3,7 @@ const { ShopOrder, OrderItem, Shipment, Shop, Order, User } = require("../models
 const { closeOrder } = require("./orderClosure.service");
 const { canTransition } = require("../utils/orderStateMachine");
 const ApiError = require("../utils/ApiError");
+const orderEvents = require("./orderEvents.service");
 
 /** Một chủ quán có thể sở hữu nhiều quán */
 const getShopsOfUser = async (userId) => {
@@ -121,6 +122,7 @@ const confirmOrder = async (userId, shopOrderId) => {
   const updated = await moveStatus(shopOrder, "CONFIRMED");
   // Tạo Shipment ngay khi Shop xác nhận đơn để Shipper nhìn thấy và nhận đơn ngay
   await ensureShipment(updated._id);
+  orderEvents.emit(updated._id, "created");
   return updated;
 };
 
@@ -131,6 +133,7 @@ const startPreparing = async (userId, shopOrderId) => {
   const shopOrder = await getShopOrderOwned(userId, shopOrderId);
   const updated = await moveStatus(shopOrder, "PREPARING");
   await ensureShipment(updated._id);
+  orderEvents.emit(updated._id, "preparing");
   return updated;
 };
 
@@ -148,6 +151,7 @@ const markReady = async (userId, shopOrderId) => {
     throw new ApiError(400, "Chỉ báo món xong khi đơn đang được chuẩn bị");
   }
   await ensureShipment(updated._id);
+  if (!shopOrder.ready_at) orderEvents.emit(updated._id, "ready");
   return updated;
 };
 
@@ -168,6 +172,7 @@ const handToShipper = async (userId, shopOrderId) => {
     updated.ready_at = new Date();
     await updated.save();
   }
+  orderEvents.emit(updated._id, "handed");
   return updated;
 };
 
@@ -195,6 +200,7 @@ const cancelByShop = async (userId, shopOrderId, reason) => {
     await session.endSession();
   }
 
+  orderEvents.emit(shopOrder._id, "cancelled_by_shop");
   return ShopOrder.findById(shopOrder._id);
 };
 

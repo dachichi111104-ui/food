@@ -11,6 +11,7 @@ const FAQ_SECTIONS = [
       { q: "Làm sao để đặt món trên FoodGo?", a: "Chọn quán ăn bạn muốn, thêm món vào giỏ hàng, sau đó vào giỏ hàng, chọn món của một quán và tiến hành thanh toán với địa chỉ giao hàng của bạn." },
       { q: "Tôi có thể đặt từ nhiều quán cùng lúc không?", a: "Không. Mỗi đơn hàng chỉ gồm món của 1 quán. Giỏ hàng vẫn lưu được món của nhiều quán, nhưng bạn đặt và thanh toán từng quán một, mỗi quán là một đơn riêng với phí giao riêng." },
       { q: "Tôi có thể ghi chú cho món ăn hoặc tài xế không?", a: "Có. Bạn ghi chú cho từng món khi thêm vào giỏ (ví dụ ít cay, không hành) và ghi lưu ý cho tài xế ở bước thanh toán." },
+      { q: "Vì sao tôi không đặt được món của một quán?", a: "Quán đang ngoài giờ mở cửa hoặc tạm nghỉ. Món vẫn thêm được vào giỏ, bạn đặt khi quán mở lại; giờ mở cửa hiển thị ở trang của quán." },
       { q: "Tôi có thể hủy đơn hàng không?", a: "Bạn có thể hủy đơn khi đơn đang \"Chờ thanh toán\" hoặc \"Đã xác nhận\". Khi quán đã bắt đầu chuẩn bị món thì không hủy trực tiếp được, hãy liên hệ hỗ trợ." },
     ],
   },
@@ -21,7 +22,7 @@ const FAQ_SECTIONS = [
       { q: "FoodGo hỗ trợ phương thức thanh toán nào?", a: "FoodGo hỗ trợ thanh toán khi nhận hàng (COD) và thanh toán trực tuyến qua VNPay (hiện chạy ở môi trường thử nghiệm Sandbox)." },
       { q: "Phí giao hàng được tính như thế nào?", a: "Khi quán và địa chỉ của bạn đều đã ghim vị trí trên bản đồ: 12.000đ cho 2km đầu, thêm 3.000đ cho mỗi km tiếp theo, phạm vi giao tối đa 30km. Nếu chưa có vị trí, phí giao cố định là 15.000đ." },
       { q: "Đơn VNPay chưa thanh toán thì sao?", a: "Bạn có thể bấm \"Thanh toán lại\" trong lịch sử đơn hàng. Đơn không được thanh toán trong 24 giờ sẽ tự động hủy." },
-      { q: "Tôi có được hoàn tiền khi đơn bị hủy không?", a: "Đơn đã thanh toán trực tuyến mà bị hủy sẽ chuyển sang trạng thái \"Đang hoàn tiền\". Quản trị viên xử lý hoàn tiền thủ công, thường trong 3–7 ngày làm việc." },
+      { q: "Tôi có được hoàn tiền khi đơn bị hủy không?", a: "Đơn đã thanh toán trực tuyến mà bị hủy sẽ chuyển sang trạng thái \"Đang hoàn tiền\". Quản trị viên gửi yêu cầu hoàn tiền qua VNPay, hoặc chuyển khoản thủ công nếu cổng không hoàn được; tiền thường về trong 3–7 ngày làm việc tùy ngân hàng." },
     ],
   },
   {
@@ -30,7 +31,8 @@ const FAQ_SECTIONS = [
     items: [
       { q: "Đơn hàng được xử lý theo trình tự nào?", a: "Đặt đơn xong, quán và tài xế cùng thấy đơn. Tài xế nhận đơn rồi tới quán trong lúc quán làm món. Quán báo \"Món đã xong\", bàn giao cho tài xế; tài xế xác nhận đã lấy hàng, giao tới bạn và xác nhận giao thành công." },
       { q: "Làm sao để theo dõi đơn hàng?", a: "Vào \"Đơn hàng của tôi\" và mở đơn: bạn thấy trạng thái (Đã xác nhận → Chuẩn bị → Đang giao → Hoàn tất), thông tin tài xế và bản đồ giao hàng. Trang tự cập nhật." },
-      { q: "Vì sao tôi chưa thấy tài xế trên bản đồ?", a: "Vị trí tài xế chỉ hiện sau khi tài xế nhận đơn và bật chia sẻ vị trí trên điện thoại của họ." },
+      { q: "Vì sao tôi chưa thấy tài xế trên bản đồ?", a: "Vị trí tài xế chỉ hiện sau khi tài xế nhận đơn, bật chia sẻ vị trí và đang mở trang giao hàng trên điện thoại của họ." },
+      { q: "Làm sao để nhận thông báo về đơn hàng?", a: "Bấm biểu tượng chuông trên thanh đầu trang để xem thông báo. Trong đó bạn có thể bật thông báo đẩy để được báo ngay cả khi không mở FoodGo (trình duyệt phải hỗ trợ và bạn cho phép)." },
       { q: "Tôi nhận được món không đúng như đã đặt, phải làm sao?", a: "Mở chi tiết đơn đã giao, bấm \"Khiếu nại / Phản ánh đơn này\", chọn lý do và gửi kèm ảnh minh chứng. Quản trị viên sẽ xem xét và xử lý." },
     ],
   },
@@ -39,7 +41,7 @@ const FAQ_SECTIONS = [
     Icon: UserCircle,
     items: [
       { q: "Làm sao để đăng ký bán hàng trên FoodGo?", a: "Đăng ký tài khoản với vai trò \"Người bán\", tạo hồ sơ quán ăn và ghim vị trí quán trên bản đồ. Quản trị viên sẽ duyệt hồ sơ trước khi quán mở bán." },
-      { q: "Làm sao để làm tài xế giao hàng?", a: "Đăng ký tài khoản với vai trò \"Tài xế\", sau đó nhận đơn tại trang Đơn giao hàng." },
+      { q: "Làm sao để làm tài xế giao hàng?", a: "Đăng ký tài khoản với vai trò \"Tài xế\" và chờ Quản trị viên duyệt. Sau khi được duyệt, bạn nhận đơn tại trang Đơn giao hàng; số đơn giữ cùng lúc có giới hạn." },
       { q: "Tôi quên mật khẩu, làm sao để lấy lại?", a: "Bấm \"Quên mật khẩu\" ở trang đăng nhập, nhập email và làm theo liên kết được gửi tới hộp thư (hiệu lực 15 phút)." },
     ],
   },

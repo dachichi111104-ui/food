@@ -41,6 +41,9 @@ const userSchema = new mongoose.Schema(
     house_number: { type: String, trim: true },
     avatar_url: { type: String, trim: true },
     is_active: { type: Boolean, default: true },
+    // Chỉ dùng cho tài xế. Không có giá trị = tài khoản cũ, coi như đã duyệt
+    shipper_status: { type: String, enum: ["pending", "approved", "suspended"] },
+    claim_seq: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

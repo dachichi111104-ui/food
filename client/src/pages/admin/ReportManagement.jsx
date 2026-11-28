@@ -132,7 +132,7 @@ const ReportManagement = () => {
                   </button>
                 )}
                 {r.shop_order_id && r.order_status && (
-                  <RefundActions shopOrderId={r.shop_order_id} status={r.order_status}
+                  <RefundActions shopOrderId={r.shop_order_id} status={r.order_status} paymentMethod={r.payment_method}
                     onDone={() => fetchReports({ silent: true })} onError={setError} />
                 )}
               </div>

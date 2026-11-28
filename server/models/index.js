@@ -19,4 +19,7 @@ module.exports = {
   Banner: require("./Banner.model"),
   ShipperReview: require("./ShipperReview.model"),
   Message: require("./Message.model"),
+  Notification: require("./Notification.model"),
+  PushSubscription: require("./PushSubscription.model"),
+  Setting: require("./Setting.model"),
 };

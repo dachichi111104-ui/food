@@ -6,7 +6,7 @@ import { useCart } from "../../context/CartContext";
 import { createReview, createShipperReview, getShipperReview } from "../../services/review.service";
 import { createReport } from "../../services/report.service";
 import DeliveryMap from "../../components/DeliveryMap";
-import usePolling from "../../hooks/usePolling";
+import useLiveRefresh from "../../hooks/useLiveRefresh";
 import { compressImage } from "../../utils/image";
 import { orderCode, money, isPaid } from "../../utils/order";
 import { ArrowLeft, Star, CheckCircle2, XCircle, Clock, Truck, Package, AlertCircle, Loader2, AlertTriangle, Upload, Camera, Bike, Store, CreditCard, RotateCcw } from "lucide-react";
@@ -194,9 +194,10 @@ const OrderDetail = () => {
   const isActiveOrder = Boolean(
     data?.shopOrders?.some((so) => ["CONFIRMED", "PREPARING", "HANDED_TO_SHIPPER"].includes(so.status))
   );
-  usePolling(
+  useLiveRefresh(
     () => getOrderDetail(id).then(setData).catch(() => {}),
-    10000,
+    ["order", "location"],
+    30000,
     isActiveOrder
   );
 

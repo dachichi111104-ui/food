@@ -2,7 +2,7 @@ const shipmentService = require("../services/shipment.service");
 
 const listAvailable = async (req, res, next) => {
   try {
-    const result = await shipmentService.listAvailableShipments(req.query);
+    const result = await shipmentService.listAvailableShipments(req.user.id, req.query);
     res.status(200).json(result);
   } catch (err) {
     next(err);

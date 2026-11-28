@@ -3,8 +3,8 @@ import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
 import { useState, useEffect } from "react";
 import Footer from "../components/Footer";
-import ChatbotWidget from "../components/ChatbotWidget";
-import LiveChatWidget from "../components/LiveChatWidget";
+import ChatDock from "../components/ChatDock";
+import NotificationBell from "../components/NotificationBell";
 import {
   ShoppingCart, ClipboardList, Menu, X, LogOut,
   ChevronRight, Store, Package, ShoppingBag, LayoutDashboard,
@@ -117,6 +117,7 @@ const MainLayout = () => {
                 <>
                   <NavLink to="/admin/dashboard" className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}>Thống kê</NavLink>
                   <NavLink to="/admin/shops" className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}>Duyệt shop</NavLink>
+                  <NavLink to="/admin/shippers" className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}>Tài xế</NavLink>
                   <NavLink to="/admin/banners" className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}>Banner</NavLink>
                   <NavLink to="/admin/vouchers" className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}>Voucher</NavLink>
                   <NavLink to="/admin/categories" className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}>Danh mục</NavLink>
@@ -162,6 +163,7 @@ const MainLayout = () => {
 
               {user && (
                 <>
+                  <NotificationBell key={user.id} />
                   <div className="header-divider" />
                   <div className="nav-user-info">
                     <Link
@@ -284,6 +286,10 @@ const MainLayout = () => {
                 style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <CheckSquare size={16} /> Duyệt shop
               </Link>
+              <Link to="/admin/shippers" className="mobile-nav-link" onClick={closeMobile}
+                style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <Truck size={16} /> Quản lý tài xế
+              </Link>
               <Link to="/admin/banners" className="mobile-nav-link" onClick={closeMobile}
                 style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <Image size={16} /> Quản lý Banner
@@ -331,12 +337,11 @@ const MainLayout = () => {
         </div>
       </header>
 
-      <main style={{ flex: 1 }}>
+      <main className="app-main" style={{ flex: 1 }}>
         <Outlet />
       </main>
 
-      <ChatbotWidget />
-      <LiveChatWidget />
+      <ChatDock />
       <Footer />
     </div>
   );

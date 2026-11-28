@@ -1,10 +1,56 @@
 /**
  * Tiện ích bản đồ dùng chung: nạp Leaflet, tìm địa chỉ (Nominatim) và tìm đường (OSRM).
- * Đều là dịch vụ miễn phí của cộng đồng OpenStreetMap, không cần API key.
+ * Mặc định dùng dịch vụ miễn phí của cộng đồng OpenStreetMap; khi cần tải lớn, đổi sang
+ * nhà cung cấp khác bằng biến môi trường VITE_MAP_TILE_URL / VITE_GEOCODER_URL / VITE_ROUTER_URL.
+ * Kết quả được lưu lại trong trình duyệt để hạn chế số lượt gọi.
  */
 const LEAFLET_BASE = "https://unpkg.com/leaflet@1.9.4/dist";
 
+export const TILE_URL = import.meta.env.VITE_MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+export const TILE_ATTRIBUTION = import.meta.env.VITE_MAP_ATTRIBUTION || "© OpenStreetMap";
+const GEOCODER_URL = import.meta.env.VITE_GEOCODER_URL || "https://nominatim.openstreetmap.org";
+const ROUTER_URL = import.meta.env.VITE_ROUTER_URL || "https://router.project-osrm.org";
+
 export const DEFAULT_CENTER = { lat: 10.7769, lng: 106.7009 }; // trung tâm TP.HCM
+
+/* ── Bộ nhớ đệm trong localStorage (7 ngày) ── */
+const CACHE_PREFIX = "foodgo:map:";
+const CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
+
+const readCache = (key) => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CACHE_PREFIX + key));
+    return saved && Date.now() - saved.at < CACHE_TTL ? saved.value : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const writeCache = (key, value) => {
+  try {
+    localStorage.setItem(CACHE_PREFIX + key, JSON.stringify({ at: Date.now(), value }));
+  } catch {
+    // bộ nhớ đầy: xoá các mục bản đồ cũ
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith(CACHE_PREFIX))
+      .forEach((k) => localStorage.removeItem(k));
+  }
+};
+
+/* Nominatim yêu cầu tối đa 1 lượt gọi mỗi giây */
+let geocoderQueue = Promise.resolve();
+let lastGeocoderCall = 0;
+
+const geocoderFetch = (url) => {
+  const run = geocoderQueue.then(async () => {
+    const wait = 1100 - (Date.now() - lastGeocoderCall);
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    lastGeocoderCall = Date.now();
+    return fetch(url);
+  });
+  geocoderQueue = run.catch(() => {});
+  return run;
+};
 
 let leafletPromise = null;
 
@@ -44,14 +90,11 @@ export const toPoint = (value) => {
   return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
 };
 
-const NOMINATIM = "https://nominatim.openstreetmap.org";
-const geocodeCache = new Map();
-
 const searchOnce = async (query) => {
-  const res = await fetch(
-    `${NOMINATIM}/search?format=json&limit=1&countrycodes=vn&accept-language=vi&q=${encodeURIComponent(query)}`
+  const res = await geocoderFetch(
+    `${GEOCODER_URL}/search?format=json&limit=1&countrycodes=vn&accept-language=vi&q=${encodeURIComponent(query)}`
   );
-  if (!res.ok) return null;
+  if (!res.ok) throw new Error("geocoder unavailable");
   const [hit] = await res.json();
   return hit ? { lat: Number(hit.lat), lng: Number(hit.lon), label: hit.display_name } : null;
 };
@@ -63,7 +106,8 @@ const searchOnce = async (query) => {
 export const geocodeAddress = async (address) => {
   const key = (address || "").trim();
   if (!key) return null;
-  if (geocodeCache.has(key)) return geocodeCache.get(key);
+  const cached = readCache(`geo:${key}`);
+  if (cached !== undefined) return cached;
 
   const parts = key.split(",").map((p) => p.trim()).filter(Boolean);
   const without = (pattern) => parts.filter((p) => !pattern.test(p)).join(", ");
@@ -85,13 +129,17 @@ export const geocodeAddress = async (address) => {
   } catch {
     return null; // lỗi mạng: không lưu cache
   }
-  geocodeCache.set(key, result);
+  writeCache(`geo:${key}`, result);
   return result;
 };
 
 export const reverseGeocode = async ({ lat, lng }) => {
-  const res = await fetch(
-    `${NOMINATIM}/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1&accept-language=vi`
+  const key = `rev:${lat.toFixed(5)},${lng.toFixed(5)}`;
+  const cached = readCache(key);
+  if (cached !== undefined) return cached;
+
+  const res = await geocoderFetch(
+    `${GEOCODER_URL}/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1&accept-language=vi`
   );
   if (!res.ok) throw new Error("reverse geocode failed");
   const data = await res.json();
@@ -99,7 +147,7 @@ export const reverseGeocode = async ({ lat, lng }) => {
   const a = data.address || {};
   // Tên cấp hành chính ở Việt Nam nằm rải rác ở nhiều trường -> nhận theo tiền tố
   const areas = [a.city_district, a.district, a.county, a.suburb, a.town, a.village, a.quarter, a.neighbourhood].filter(Boolean);
-  return {
+  const result = {
     fullAddress: data.display_name,
     parsed: {
       city: a.city || a.state || a.province || "",
@@ -109,25 +157,29 @@ export const reverseGeocode = async ({ lat, lng }) => {
       houseNumber: a.house_number || "",
     },
   };
+  writeCache(key, result);
+  return result;
 };
 
 /** Đường đi theo xe máy/ô tô giữa các điểm. Trả về null nếu dịch vụ không phản hồi. */
 export const fetchRoute = async (points) => {
   if (points.length < 2) return null;
-  const coords = points.map((p) => `${p.lng},${p.lat}`).join(";");
+  const coords = points.map((p) => `${p.lng.toFixed(5)},${p.lat.toFixed(5)}`).join(";");
+  const cached = readCache(`route:${coords}`);
+  if (cached !== undefined) return cached;
   try {
-    const res = await fetch(
-      `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`
-    );
+    const res = await fetch(`${ROUTER_URL}/route/v1/driving/${coords}?overview=full&geometries=geojson`);
     if (!res.ok) return null;
     const data = await res.json();
     const route = data.routes?.[0];
     if (!route) return null;
-    return {
+    const result = {
       path: route.geometry.coordinates.map(([lng, lat]) => [lat, lng]),
       distanceKm: Math.round(route.distance / 100) / 10,
       durationMin: Math.max(1, Math.round(route.duration / 60)),
     };
+    writeCache(`route:${coords}`, result);
+    return result;
   } catch {
     return null;
   }

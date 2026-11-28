@@ -23,6 +23,7 @@ const bannerRoute = require("./routes/banner.route");
 const voucherRoute = require("./routes/voucher.route");
 const chatbotRoute = require("./routes/chatbot.route");
 const messageRoute = require("./routes/message.route");
+const { events: eventRoute, notificationRouter, pushRouter } = require("./routes/realtime.route");
 
 const app = express();
 
@@ -43,7 +44,7 @@ app.use(
 app.use("/api/reports", express.json({ limit: "8mb" }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-app.use(morgan("dev"));
+if (process.env.NODE_ENV !== "test") app.use(morgan("dev"));
 
 // Routes
 app.use("/api/health", healthRoute);
@@ -65,6 +66,9 @@ app.use("/api/banners", bannerRoute);
 app.use("/api/vouchers", voucherRoute);
 app.use("/api/chatbot", chatbotRoute);
 app.use("/api/messages", messageRoute);
+app.use("/api/events", eventRoute);
+app.use("/api/notifications", notificationRouter);
+app.use("/api/push", pushRouter);
 
 app.use((req, res) => {
   res.status(404).json({ message: "Route not found" });

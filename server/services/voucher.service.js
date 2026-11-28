@@ -68,7 +68,8 @@ const applyVoucher = async ({ code, order_subtotal, shop_id }) => {
   };
 };
 
-const createVoucher = async (data = {}) => {
+/** Kiểm tra và chuẩn hoá dữ liệu voucher (dùng chung cho tạo và sửa) */
+const parseVoucher = (data) => {
   const code = String(data.code || "").trim().toUpperCase();
   const discount_value = Number(data.discount_value);
   const min_order_amount = Number(data.min_order_amount || 0);
@@ -96,10 +97,7 @@ const createVoucher = async (data = {}) => {
     throw new ApiError(400, "Thời gian kết thúc phải sau thời gian bắt đầu");
   }
 
-  const existing = await Voucher.findOne({ code });
-  if (existing) throw new ApiError(409, "Mã voucher đã tồn tại");
-
-  return await Voucher.create({
+  return {
     code,
     shop_id: data.shop_id || null,
     discount_type: data.discount_type,
@@ -109,7 +107,35 @@ const createVoucher = async (data = {}) => {
     usage_limit,
     valid_from,
     valid_to,
-  });
+  };
+};
+
+const createVoucher = async (data = {}) => {
+  const fields = parseVoucher(data);
+  const existing = await Voucher.findOne({ code: fields.code });
+  if (existing) throw new ApiError(409, "Mã voucher đã tồn tại");
+  return await Voucher.create(fields);
+};
+
+/** Sửa voucher; chỉ gửi { is_active } để bật/tắt nhanh */
+const updateVoucher = async (id, data = {}) => {
+  const voucher = await Voucher.findById(id);
+  if (!voucher) throw new ApiError(404, "Voucher không tồn tại");
+
+  const editsContent = Object.keys(data).some((key) => key !== "is_active");
+  if (editsContent) {
+    const fields = parseVoucher({ ...voucher.toObject(), ...data });
+    if (fields.code !== voucher.code) {
+      if (voucher.used_count > 0) {
+        throw new ApiError(400, "Mã đã có lượt dùng nên không đổi được tên mã");
+      }
+      if (await Voucher.exists({ code: fields.code })) throw new ApiError(409, "Mã voucher đã tồn tại");
+    }
+    voucher.set(fields);
+  }
+  if (data.is_active !== undefined) voucher.is_active = String(data.is_active) === "true";
+  await voucher.save();
+  return voucher;
 };
 
 const listAllVouchers = async () => {
@@ -126,6 +152,7 @@ module.exports = {
   listPublicVouchers,
   applyVoucher,
   createVoucher,
+  updateVoucher,
   listAllVouchers,
   deleteVoucher,
 };

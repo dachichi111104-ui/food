@@ -123,6 +123,12 @@ const Register = () => {
             </Link>
           </p>
 
+          {form.role === "shipper" && (
+            <div className="alert alert-warning" style={{ fontSize: 13, marginBottom: 16 }}>
+              Tài khoản tài xế cần được Admin duyệt trước khi nhận đơn.
+            </div>
+          )}
+
           {/* Role selector */}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10, marginBottom: 24 }}>
             {ROLES.map(({ value, Icon, label }) => {

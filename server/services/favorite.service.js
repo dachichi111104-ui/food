@@ -1,4 +1,5 @@
 const { Favorite, Shop } = require("../models");
+const { withOpenState } = require("../utils/shopHours");
 
 const toggleFavorite = async (userId, shopId) => {
   const existing = await Favorite.findOne({ user_id: userId, shop_id: shopId });
@@ -13,7 +14,7 @@ const toggleFavorite = async (userId, shopId) => {
 
 const listFavorites = async (userId) => {
   const favorites = await Favorite.find({ user_id: userId }).populate("shop_id").sort({ createdAt: -1 });
-  return favorites.map((f) => f.shop_id).filter(Boolean);
+  return favorites.map((f) => f.shop_id).filter(Boolean).map(withOpenState);
 };
 
 const checkIsFavorite = async (userId, shopId) => {

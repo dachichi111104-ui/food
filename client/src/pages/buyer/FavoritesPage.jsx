@@ -85,6 +85,7 @@ const FavoritesPage = () => {
                   ) : (
                     <Store size={38} color="rgba(255,255,255,0.25)" style={{ margin: "auto" }} />
                   )}
+                  {shop.is_open === false && <span className="shop-closed">Đóng cửa</span>}
                 </div>
 
                 <div className="restaurant-card-body">

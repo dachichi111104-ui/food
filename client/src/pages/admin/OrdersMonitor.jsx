@@ -96,7 +96,7 @@ const OrdersMonitor = () => {
                     <td className="text-muted" style={{ fontSize: 13 }}>{new Date(o.createdAt).toLocaleDateString("vi-VN")}</td>
                     <td>
                       {o.shop_order && (
-                        <RefundActions shopOrderId={o.shop_order.id} status={o.shop_order.status}
+                        <RefundActions shopOrderId={o.shop_order.id} status={o.shop_order.status} paymentMethod={o.payment_method}
                           onDone={fetchOrders} onError={setError} />
                       )}
                     </td>

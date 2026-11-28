@@ -3,6 +3,7 @@ const { Order, ShopOrder, OrderItem, PaymentTransaction, Shipment } = require(".
 const vnpayService = require("./vnpay.service");
 const inventoryService = require("./inventory.service");
 const ApiError = require("../utils/ApiError");
+const orderEvents = require("./orderEvents.service");
 
 const createPayment = async (userId, orderId, ipAddr) => {
   const order = await Order.findOne({ _id: orderId, user_id: userId });
@@ -16,19 +17,23 @@ const createPayment = async (userId, orderId, ipAddr) => {
   // txnRef phải unique - dùng orderId + timestamp để tránh trùng nếu Buyer bấm thanh toán lại
   const txnRef = `${order._id}_${Date.now()}`;
 
+  const createDate = vnpayService.vnpayDate();
+  // Tạo URL trước: nếu cổng chưa cấu hình thì không để lại giao dịch rác
+  const paymentUrl = vnpayService.buildPaymentUrl({
+    orderId: order._id.toString(),
+    amount: order.total_amount,
+    txnRef,
+    ipAddr: ipAddr || "127.0.0.1",
+    createDate,
+  });
+
   await PaymentTransaction.create({
     order_id: order._id,
     method: "VNPAY",
     amount: order.total_amount,
     status: "PENDING",
     gateway_transaction_ref: txnRef,
-  });
-
-  const paymentUrl = vnpayService.buildPaymentUrl({
-    orderId: order._id.toString(),
-    amount: order.total_amount,
-    txnRef,
-    ipAddr: ipAddr || "127.0.0.1",
+    vnp_create_date: createDate,
   });
 
   return { paymentUrl };
@@ -87,6 +92,9 @@ const handleReturn = async (query) => {
   if (!order) {
     throw new ApiError(404, "Order not found");
   }
+  if (query.vnp_TransactionNo) {
+    transaction.vnp_transaction_no = String(query.vnp_TransactionNo);
+  }
 
   // Số tiền VNPay báo về phải khớp số tiền của giao dịch
   if (responseCode === "00" && Number(query.vnp_Amount) !== Math.round(transaction.amount * 100)) {
@@ -129,7 +137,7 @@ const handleReturn = async (query) => {
 
         await PaymentTransaction.updateOne(
           { _id: transaction._id },
-          { status: "SUCCESS", raw_response: query },
+          { status: "SUCCESS", raw_response: query, vnp_transaction_no: transaction.vnp_transaction_no },
           { session }
         );
 
@@ -170,6 +178,9 @@ const handleReturn = async (query) => {
     } finally {
       await session.endSession();
     }
+
+    const paid = await ShopOrder.find({ order_id: order._id }, { _id: 1 });
+    paid.forEach((so) => orderEvents.emit(so._id, "paid"));
 
     return { status: "SUCCESS", order_id: order._id };
   } else {

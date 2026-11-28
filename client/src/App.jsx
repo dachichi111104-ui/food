@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { GoogleOAuthProvider } from "@react-oauth/google";
 import { AuthProvider } from "./context/AuthContext";
 import { CartProvider } from "./context/CartContext";
+import { RealtimeProvider } from "./context/RealtimeContext";
 import MainLayout from "./layouts/MainLayout";
 import RoleRoute from "./routes/RoleRoute";
 
@@ -36,6 +37,7 @@ import BannerManagement from "./pages/admin/BannerManagement";
 import VoucherManagement from "./pages/admin/VoucherManagement";
 
 import ShipperOrders from "./pages/shipper/ShipperOrders";
+import ShipperManagement from "./pages/admin/ShipperManagement";
 import PaymentResult from "./pages/buyer/PaymentResult";
 import About from "./pages/static/About";
 import Support from "./pages/static/Support";
@@ -49,6 +51,7 @@ function App() {
     <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
       <BrowserRouter>
         <AuthProvider>
+          <RealtimeProvider>
           <CartProvider>
             <Routes>
               <Route element={<MainLayout />}>
@@ -95,6 +98,7 @@ function App() {
                 <Route element={<RoleRoute allowedRoles={["admin"]} />}>
                   <Route path="/admin/dashboard" element={<AdminDashboard />} />
                   <Route path="/admin/shops" element={<ShopApproval />} />
+                  <Route path="/admin/shippers" element={<ShipperManagement />} />
                   <Route path="/admin/categories" element={<CategoryManagement />} />
                   <Route path="/admin/reports" element={<ReportManagement />} />
                   <Route path="/admin/orders" element={<OrdersMonitor />} />
@@ -109,6 +113,7 @@ function App() {
               </Route>
             </Routes>
           </CartProvider>
+          </RealtimeProvider>
         </AuthProvider>
       </BrowserRouter>
     </GoogleOAuthProvider>

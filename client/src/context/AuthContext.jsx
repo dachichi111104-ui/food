@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect } from "react";
 import { Clock, LogIn } from "lucide-react";
 import api from "../services/api";
+import { disablePush } from "../utils/push";
 
 const AuthContext = createContext(null);
 
@@ -131,6 +132,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = () => {
+    disablePush(localStorage.getItem("token"));
     localStorage.removeItem("token");
     localStorage.removeItem("user");
     localStorage.removeItem("loginTime");

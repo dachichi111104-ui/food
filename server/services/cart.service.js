@@ -1,6 +1,7 @@
 const { Cart, CartItem, ProductVariant, Product, Shop } = require("../models");
 const ApiError = require("../utils/ApiError");
 const { parseLocation, quoteShipping, MAX_DELIVERY_KM } = require("../utils/geo");
+const { isShopOpen, closedReason } = require("../utils/shopHours");
 
 const SINGLE_SHOP_MESSAGE =
   "Mỗi đơn hàng chỉ đặt được món của 1 quán. Vui lòng chọn món của một quán để thanh toán.";
@@ -130,6 +131,8 @@ const getCartDetail = async (userId) => {
             name: shop.name,
             address: shop.address,
             location: parseLocation(shop),
+            is_open: isShopOpen(shop),
+            closed_reason: isShopOpen(shop) ? null : closedReason(shop),
           }
         : null,
       is_available: !unavailableReason,
@@ -216,6 +219,8 @@ const buildGroup = (items, location) => {
     distance_km: quote.distance_km,
     out_of_range: quote.out_of_range,
     max_delivery_km: MAX_DELIVERY_KM,
+    shop_open: shop.is_open,
+    closed_reason: shop.closed_reason,
   };
 };
 

@@ -202,10 +202,13 @@ const ShopDetail = () => {
               </div>
               <div style={{ width: 1, height: 36, background: "var(--color-border)" }} />
               <div style={{ textAlign: "center" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 13, fontWeight: 700, color: "var(--color-success)" }}>
-                  <span style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--color-success)", display: "inline-block" }} />
-                  Đang hoạt động
+                <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 13, fontWeight: 700, color: shop.is_open === false ? "var(--color-danger)" : "var(--color-success)" }}>
+                  <span style={{ width: 7, height: 7, borderRadius: "50%", background: "currentColor", display: "inline-block" }} />
+                  {shop.is_open === false ? (shop.is_paused ? "Tạm nghỉ" : "Đã đóng cửa") : "Đang mở cửa"}
                 </div>
+                {shop.open_time && (
+                  <div style={{ fontSize: 12, color: "var(--color-muted)", marginTop: 2 }}>{shop.open_time} - {shop.close_time}</div>
+                )}
               </div>
             </div>
           </div>

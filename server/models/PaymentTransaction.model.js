@@ -25,6 +25,17 @@ const paymentTransactionSchema = new mongoose.Schema(
       unique: true,
     },
     raw_response: { type: mongoose.Schema.Types.Mixed }, // lưu payload gốc từ gateway để debug
+    // Thông tin VNPay cần khi gọi API hoàn tiền
+    vnp_create_date: { type: String },
+    vnp_transaction_no: { type: String },
+    refund: {
+      status: { type: String, enum: ["PENDING", "SUCCESS", "FAILED"] },
+      request_id: { type: String },
+      response_code: { type: String },
+      message: { type: String },
+      requested_by: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+      requested_at: { type: Date },
+    },
   },
   { timestamps: true }
 );

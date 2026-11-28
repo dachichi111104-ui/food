@@ -22,6 +22,14 @@ const {
 
 const shopLocations = require("./scripts/demoShopLocations");
 
+// seed.js XOÁ SẠCH dữ liệu: chỉ chạy thẳng với database trên máy, còn lại phải xác nhận rõ
+const isLocalDatabase = /^mongodb:\/\/(127\.0\.0\.1|localhost)[:/]/.test(process.env.MONGODB_URI || "");
+if (!isLocalDatabase && process.env.SEED_CONFIRM !== "xoa-het") {
+  console.error("Dừng lại: MONGODB_URI không phải database trên máy.");
+  console.error("seed.js sẽ XOÁ toàn bộ dữ liệu. Nếu chắc chắn, đặt biến SEED_CONFIRM=xoa-het rồi chạy lại.");
+  process.exit(1);
+}
+
 const hash = (pw) => bcrypt.hashSync(pw, 10);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
@@ -350,6 +358,8 @@ async function seed() {
       street: s.street,
       house_number: s.house_number,
       ...shopLocations[s.name],
+      open_time: "",
+      close_time: "",
       logo_url: s.logo,
       cover_url: s.cover,
       status: "approved",

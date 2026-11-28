@@ -1,6 +1,10 @@
+const mongoose = require("mongoose");
 const { Shipment, ShopOrder, OrderItem, Shop, Order, User } = require("../models");
 const ApiError = require("../utils/ApiError");
 const { parseLocation } = require("../utils/geo");
+const realtime = require("./realtime.service");
+const orderEvents = require("./orderEvents.service");
+const shipperService = require("./shipper.service");
 
 const paging = (page, limit) => {
   const safePage = Math.max(Number(page) || 1, 1);
@@ -8,8 +12,15 @@ const paging = (page, limit) => {
   return { safePage, safeLimit };
 };
 
-const listAvailableShipments = async ({ page = 1, limit = 50 }) => {
+const listAvailableShipments = async (shipperId, { page = 1, limit = 50 }) => {
   const { safePage, safeLimit } = paging(page, limit);
+
+  const user = await User.findById(shipperId, { shipper_status: 1, is_active: 1 });
+  const blocked = shipperService.blockedReason(user);
+  const maxActive = shipperService.maxActiveShipments();
+  if (blocked) {
+    return { shipments: [], total: 0, page: safePage, limit: safeLimit, blocked_reason: blocked, max_active: maxActive };
+  }
   const shipments = await Shipment.find({ status: "UNASSIGNED" })
     .sort({ createdAt: -1 })
     .skip((safePage - 1) * safeLimit)
@@ -19,7 +30,20 @@ const listAvailableShipments = async ({ page = 1, limit = 50 }) => {
   const enriched = await enrichShipments(shipments, { hidePhone: true });
   const total = await Shipment.countDocuments({ status: "UNASSIGNED" });
 
-  return { shipments: enriched, total, page: safePage, limit: safeLimit };
+  const activeCount = await Shipment.countDocuments({
+    shipper_id: shipperId,
+    status: { $in: shipperService.ACTIVE_STATUSES },
+  });
+
+  return {
+    shipments: enriched,
+    total,
+    page: safePage,
+    limit: safeLimit,
+    blocked_reason: null,
+    active_count: activeCount,
+    max_active: maxActive,
+  };
 };
 
 const listMyShipments = async (shipperId, { status, page = 1, limit = 50 }) => {
@@ -116,17 +140,42 @@ const getShipmentOwned = async (shipperId, shipmentId) => {
   return shipment;
 };
 
+/**
+ * Nhận đơn. Chạy trong transaction và "khoá" bản ghi tài xế để 2 yêu cầu đồng thời
+ * không thể cùng vượt giới hạn số đơn đang giao.
+ */
 const claimShipment = async (shipperId, shipmentId) => {
-  const shipment = await Shipment.findOneAndUpdate(
-    { _id: shipmentId, status: "UNASSIGNED" },
-    { shipper_id: shipperId, status: "ASSIGNED" },
-    { new: true }
-  );
+  const session = await mongoose.startSession();
+  let shipment;
+  try {
+    await session.withTransaction(async () => {
+      const user = await User.findByIdAndUpdate(shipperId, { $inc: { claim_seq: 1 } }, { new: true, session });
+      const blocked = shipperService.blockedReason(user);
+      if (blocked) throw new ApiError(403, blocked);
 
-  if (!shipment) {
-    throw new ApiError(409, "Đơn hàng này đã được nhận bởi một tài xế shipper khác hoặc đã bị hủy");
+      const active = await Shipment.countDocuments({
+        shipper_id: shipperId,
+        status: { $in: shipperService.ACTIVE_STATUSES },
+      }).session(session);
+      const max = shipperService.maxActiveShipments();
+      if (active >= max) {
+        throw new ApiError(400, `Bạn đang giữ ${active} đơn. Mỗi tài xế chỉ nhận tối đa ${max} đơn cùng lúc.`);
+      }
+
+      shipment = await Shipment.findOneAndUpdate(
+        { _id: shipmentId, status: "UNASSIGNED" },
+        { shipper_id: shipperId, status: "ASSIGNED" },
+        { new: true, session }
+      );
+      if (!shipment) {
+        throw new ApiError(409, "Đơn hàng này đã được nhận bởi một tài xế shipper khác hoặc đã bị hủy");
+      }
+    });
+  } finally {
+    await session.endSession();
   }
 
+  orderEvents.emit(shipment.shop_order_id, "claimed");
   return shipment;
 };
 
@@ -155,7 +204,9 @@ const confirmPickup = async (shipperId, shipmentId) => {
     throw new ApiError(400, "Cửa hàng chưa bàn giao đơn hàng, vui lòng chờ cửa hàng chế biến xong");
   }
 
-  return moveShipment(shipment, "ASSIGNED", "HANDED_TO_SHIPPER");
+  const updated = await moveShipment(shipment, "ASSIGNED", "HANDED_TO_SHIPPER");
+  orderEvents.emit(updated.shop_order_id, "picked");
+  return updated;
 };
 
 /** Tài xế trả lại đơn (chưa lấy hàng) để tài xế khác nhận */
@@ -173,6 +224,7 @@ const releaseShipment = async (shipperId, shipmentId) => {
   if (!updated) {
     throw new ApiError(409, "Đơn hàng vừa được cập nhật, vui lòng tải lại trang");
   }
+  orderEvents.emit(updated.shop_order_id, "released");
   return updated;
 };
 
@@ -190,6 +242,13 @@ const updateLocation = async (shipperId, shipmentId, body) => {
   if (!shipment) {
     throw new ApiError(404, "Không có đơn đang giao phù hợp để cập nhật vị trí");
   }
+  // Đẩy vị trí mới tới khách đang xem bản đồ
+  ShopOrder.findById(shipment.shop_order_id, { order_id: 1 })
+    .then(async (so) => {
+      const order = so && (await Order.findById(so.order_id, { user_id: 1 }));
+      if (order) realtime.publish(order.user_id, "location", { orderId: order._id, ...location });
+    })
+    .catch(() => {});
   return shipment;
 };
 
@@ -213,6 +272,8 @@ const markDelivered = async (shipperId, shipmentId) => {
     updateFields,
     { new: true }
   );
+
+  orderEvents.emit(shipment.shop_order_id, "delivered");
 
   if (shopOrder) {
     const remainingUnfinished = await ShopOrder.countDocuments({

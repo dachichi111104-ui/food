@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "nodemon server.js",
     "start": "node server.js",
-    "seed": "node seed.js"
+    "seed": "node seed.js",
+    "test": "node --test --test-concurrency=1 --test-timeout=200000 tests/units.test.js tests/flows.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -25,7 +26,8 @@
     "multer": "^2.4.0",
     "multer-storage-cloudinary": "^4.0.0",
     "nodemailer": "^10.0.10",
-    "qs": "^6.16.0"
+    "qs": "^6.16.0",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "nodemon": "^3.1.4"

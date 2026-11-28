@@ -4,7 +4,7 @@ import {
 } from "../../services/shipment.service";
 import DashboardLayout from "../../components/DashboardLayout";
 import DeliveryMap from "../../components/DeliveryMap";
-import usePolling from "../../hooks/usePolling";
+import useLiveRefresh from "../../hooks/useLiveRefresh";
 import { haversineKm, directionsUrl } from "../../utils/map";
 import { money, orderTotal, orderCode } from "../../utils/order";
 import {
@@ -56,6 +56,24 @@ const useLocationSharing = (onError) => {
     };
 
     let latest = null;
+
+    // Giữ màn hình sáng để trình duyệt không tạm dừng việc gửi vị trí
+    let wakeLock = null;
+    const keepAwake = async () => {
+      try {
+        wakeLock = await navigator.wakeLock?.request("screen");
+      } catch {
+        // thiết bị không hỗ trợ hoặc đang tiết kiệm pin
+      }
+    };
+    const handleVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      keepAwake();
+      if (latest) send(latest);
+    };
+    keepAwake();
+    document.addEventListener("visibilitychange", handleVisible);
+
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
         latest = { lat: pos.coords.latitude, lng: pos.coords.longitude };
@@ -76,6 +94,8 @@ const useLocationSharing = (onError) => {
     return () => {
       navigator.geolocation.clearWatch(watchId);
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleVisible);
+      wakeLock?.release().catch(() => {});
     };
   }, [sharing]);
 
@@ -89,6 +109,7 @@ const ShipperOrders = () => {
   const [error, setError] = useState("");
   const [actionLoading, setActionLoading] = useState(null);
   const [openMapId, setOpenMapId] = useState(null);
+  const [account, setAccount] = useState({ blocked_reason: null, active_count: 0, max_active: 0 });
   const { sharing, setSharing, position } = useLocationSharing(setError);
   const requestRef = useRef(0);
 
@@ -97,7 +118,10 @@ const ShipperOrders = () => {
     if (!silent) setLoading(true);
     try {
       const res = tab === "available" ? await listAvailableShipments({ limit: 50 }) : await listMyShipments({ limit: 50 });
-      if (requestId === requestRef.current) setShipments(res.shipments);
+      if (requestId === requestRef.current) {
+        setShipments(res.shipments);
+        if (tab === "available") setAccount(res);
+      }
     } catch {
       if (!silent) setError("Không tải được danh sách đơn");
     } finally {
@@ -111,7 +135,7 @@ const ShipperOrders = () => {
     fetchData();
   }, [tab]);
 
-  usePolling(() => fetchData({ silent: true }), 12000);
+  useLiveRefresh(() => fetchData({ silent: true }), ["order", "shipments"], 30000);
 
   const handleClaim = async (id) => {
     setActionLoading(id); setError("");
@@ -151,6 +175,22 @@ const ShipperOrders = () => {
           <Truck size={14} /> Đơn của tôi
         </button>
       </div>
+
+      {account.blocked_reason && (
+        <div className="alert alert-warning" style={{ marginBottom: 14 }}>
+          <strong>{account.blocked_reason}.</strong> Bạn sẽ nhận được thông báo khi tài khoản được mở.
+        </div>
+      )}
+      {!account.blocked_reason && account.max_active > 0 && (
+        <p className="text-muted" style={{ fontSize: 13, marginBottom: 12 }}>
+          Đang giữ {account.active_count}/{account.max_active} đơn.
+        </p>
+      )}
+      {sharing && (
+        <p className="text-muted" style={{ fontSize: 12.5, marginBottom: 12 }}>
+          Giữ trang này mở để khách theo dõi được bạn; màn hình sẽ được giữ sáng nếu thiết bị hỗ trợ.
+        </p>
+      )}
 
       {loading && <div className="spinner-wrap"><div className="spinner" /><span>Đang tải đơn...</span></div>}
       {error && <div className="alert alert-error" style={{ marginBottom: 14 }}>{error}</div>}

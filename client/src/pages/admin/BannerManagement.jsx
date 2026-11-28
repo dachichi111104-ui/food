@@ -2,7 +2,14 @@ import { useState, useEffect } from "react";
 import { listAllBanners, createBanner, updateBanner, deleteBanner } from "../../services/banner.service";
 import { Plus, Trash2, Edit2, Image, ExternalLink, Eye, EyeOff, Loader2, AlertCircle, CheckCircle2, X } from "lucide-react";
 
+/** Ngày theo giờ Việt Nam cho ô chọn ngày */
+const toDateInput = (value) =>
+  value ? new Date(new Date(value).getTime() + 7 * 3600000).toISOString().slice(0, 10) : "";
+const showDate = (value) => new Date(value).toLocaleDateString("vi-VN", { timeZone: "UTC" });
+
 const BannerManagement = () => {
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [banners, setBanners] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -50,6 +57,8 @@ const BannerManagement = () => {
     setImageFile(null);
     setImageUrlInput("");
     setImagePreview("");
+    setStartDate("");
+    setEndDate("");
     setShowModal(true);
   };
 
@@ -63,6 +72,8 @@ const BannerManagement = () => {
     setImageFile(null);
     setImageUrlInput(banner.image_url || "");
     setImagePreview(banner.image_url || "");
+    setStartDate(toDateInput(banner.start_date));
+    setEndDate(toDateInput(banner.end_date));
     setShowModal(true);
   };
 
@@ -93,6 +104,9 @@ const BannerManagement = () => {
       formData.append("target_url", targetUrl);
       formData.append("priority", priority);
       formData.append("is_active", isActive);
+      // Hiển thị từ đầu ngày bắt đầu đến hết ngày kết thúc (giờ Việt Nam)
+      formData.append("start_date", startDate ? `${startDate}T00:00:00+07:00` : "");
+      formData.append("end_date", endDate ? `${endDate}T23:59:59+07:00` : "");
 
       if (imageFile) {
         formData.append("image", imageFile);
@@ -216,6 +230,12 @@ const BannerManagement = () => {
                         {banner.description}
                       </p>
                     )}
+                    {(banner.start_date || banner.end_date) && (
+                      <p className="text-muted" style={{ fontSize: 12, marginBottom: 6 }}>
+                        📅 {banner.start_date ? showDate(new Date(new Date(banner.start_date).getTime() + 7 * 3600000)) : "Ngay"} →{" "}
+                        {banner.end_date ? showDate(new Date(new Date(banner.end_date).getTime() + 7 * 3600000)) : "Không giới hạn"}
+                      </p>
+                    )}
                     {banner.target_url && (
                       <a href={banner.target_url} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: "var(--color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 4, fontWeight: 600 }}>
                         <ExternalLink size={12} /> Link: {banner.target_url}
@@ -327,6 +347,17 @@ const BannerManagement = () => {
                       value={priority}
                       onChange={(e) => setPriority(Number(e.target.value))}
                     />
+                  </div>
+                </div>
+
+                <div className="form-row">
+                  <div className="field">
+                    <label htmlFor="banner-start">Hiển thị từ ngày</label>
+                    <input id="banner-start" type="date" className="input" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="banner-end">Đến hết ngày</label>
+                    <input id="banner-end" type="date" className="input" value={endDate} min={startDate || undefined} onChange={(e) => setEndDate(e.target.value)} />
                   </div>
                 </div>
 

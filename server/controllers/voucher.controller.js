@@ -36,6 +36,15 @@ const createVoucher = async (req, res, next) => {
   }
 };
 
+const updateVoucher = async (req, res, next) => {
+  try {
+    const voucher = await voucherService.updateVoucher(req.params.id, req.body);
+    res.status(200).json({ voucher });
+  } catch (err) {
+    next(err);
+  }
+};
+
 const deleteVoucher = async (req, res, next) => {
   try {
     const result = await voucherService.deleteVoucher(req.params.id);
@@ -50,5 +59,6 @@ module.exports = {
   applyVoucher,
   listAllVouchers,
   createVoucher,
+  updateVoucher,
   deleteVoucher,
 };

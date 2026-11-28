@@ -32,6 +32,8 @@ const messageSchema = new mongoose.Schema(
     },
     shop_name: { type: String, default: "" },
     text: { type: String, required: true, trim: true },
+    // Thời điểm người nhận đã đọc (tin gửi Admin: lúc một Admin mở xem)
+    read_at: { type: Date, default: null },
   },
   { timestamps: true }
 );
@@ -39,6 +41,6 @@ const messageSchema = new mongoose.Schema(
 messageSchema.index({ target_role: 1, createdAt: -1 });
 messageSchema.index({ order_id: 1 });
 messageSchema.index({ shop_id: 1 });
-messageSchema.index({ recipient_id: 1 });
+messageSchema.index({ recipient_id: 1, read_at: 1 });
 
 module.exports = mongoose.model("Message", messageSchema);

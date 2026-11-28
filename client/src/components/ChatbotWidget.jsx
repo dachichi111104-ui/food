@@ -10,10 +10,9 @@ const SELLER_ACTIONS = ["Doanh thu Shop", "Đơn hàng cần xử lý", "Thực 
 const SHIPPER_ACTIONS = ["Đơn khả dụng", "Đơn của tôi", "Tính phí ship"];
 const ADMIN_ACTIONS = ["Quán chờ duyệt", "Tổng đơn hệ thống"];
 
-const ChatbotWidget = () => {
+const ChatbotWidget = ({ open, onClose }) => {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [open, setOpen] = useState(false);
   const role = user?.role || "buyer";
 
   const quickActions = role === "seller" ? SELLER_ACTIONS : role === "shipper" ? SHIPPER_ACTIONS : role === "admin" ? ADMIN_ACTIONS : BUYER_ACTIONS;
@@ -34,16 +33,6 @@ const ChatbotWidget = () => {
   useEffect(() => {
     setMessages([greeting]);
   }, [user?.id]);
-
-  useEffect(() => {
-    const closeChat = (e) => e.detail !== "bot" && setOpen(false);
-    window.addEventListener("foodgo:chat-opened", closeChat);
-    return () => window.removeEventListener("foodgo:chat-opened", closeChat);
-  }, []);
-
-  useEffect(() => {
-    if (open) window.dispatchEvent(new CustomEvent("foodgo:chat-opened", { detail: "bot" }));
-  }, [open]);
 
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -94,37 +83,11 @@ const ChatbotWidget = () => {
     else if (action === "admin_orders") navigate("/admin/orders");
   };
 
-  return (
-    <div style={{ position: "fixed", bottom: 24, right: 24, zIndex: open ? 1550 : 1500 }}>
-      {/* Floating Toggle Button */}
-      {!open && (
-        <button
-          onClick={() => setOpen(true)}
-          style={{
-            width: 56,
-            height: 56,
-            borderRadius: "50%",
-            background: "linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-dark) 100%)",
-            color: "#fff",
-            border: "none",
-            boxShadow: "0 8px 24px rgba(122, 31, 43, 0.35)",
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            transition: "transform 0.2s ease, box-shadow 0.2s ease",
-          }}
-          onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.08)")}
-          onMouseLeave={(e) => (e.currentTarget.style.transform = "scale(1)")}
-          title="Trợ lý tư vấn FoodGo"
-          aria-label="Mở trợ lý FoodGo"
-        >
-          <Sparkles size={24} color="var(--color-gold)" />
-        </button>
-      )}
+  if (!open) return null;
 
+  return (
+    <div style={{ position: "fixed", bottom: 24, right: 24, zIndex: 1550 }}>
       {/* Floating Chat Panel */}
-      {open && (
         <div
           className="chat-panel"
           style={{
@@ -171,7 +134,8 @@ const ChatbotWidget = () => {
               </div>
             </div>
             <button
-              onClick={() => setOpen(false)}
+              onClick={onClose}
+              aria-label="Đóng trợ lý"
               style={{
                 background: "none",
                 border: "none",
@@ -357,7 +321,6 @@ const ChatbotWidget = () => {
             </button>
           </form>
         </div>
-      )}
     </div>
   );
 };

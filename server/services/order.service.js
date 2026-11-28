@@ -3,7 +3,7 @@ const { Order, ShopOrder, OrderItem, Cart, CartItem, Review, User, Voucher, Prod
 const cartService = require("./cart.service");
 const inventoryService = require("./inventory.service");
 const voucherService = require("./voucher.service");
-const emailService = require("./email.service");
+const orderEvents = require("./orderEvents.service");
 const { closeOrder } = require("./orderClosure.service");
 const ApiError = require("../utils/ApiError");
 const { canTransition } = require("../utils/orderStateMachine");
@@ -43,6 +43,9 @@ const checkout = async (userId, payload = {}) => {
   });
 
   const selectedGroup = groups[0];
+  if (!selectedGroup.shop_open) {
+    throw new ApiError(409, `${selectedGroup.closed_reason}. Vui lòng đặt lại khi quán mở cửa.`);
+  }
   if (selectedGroup.out_of_range) {
     throw new ApiError(
       400,
@@ -197,30 +200,8 @@ const checkout = async (userId, payload = {}) => {
 
   const detail = await getOrderDetail(userId, createdOrder._id);
 
-  // Send Order Confirmation Email asynchronously
-  try {
-    const user = await User.findById(userId);
-    if (user && user.email) {
-      const orderCode = `#${createdOrder._id.toString().slice(-8).toUpperCase()}`;
-      const html = `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 8px;">
-          <h2 style="color: #2B6CB0;">Xác nhận đơn hàng ${orderCode}</h2>
-          <p>Xin chào <strong>${user.name}</strong>,</p>
-          <p>Cảm ơn bạn đã đặt hàng tại <strong>FoodGo</strong>. Đơn hàng của bạn đã được hệ thống ghi nhận thành công!</p>
-          <div style="background: #F7FAFC; padding: 14px; border-radius: 6px; margin: 16px 0;">
-            <p style="margin: 4px 0;"><strong>Mã đơn hàng:</strong> ${orderCode}</p>
-            <p style="margin: 4px 0;"><strong>Phương thức thanh toán:</strong> ${createdOrder.payment_method}</p>
-            <p style="margin: 4px 0;"><strong>Tổng tiền:</strong> ${createdOrder.total_amount.toLocaleString()}đ</p>
-            <p style="margin: 4px 0;"><strong>Địa chỉ giao hàng:</strong> ${createdOrder.shipping_address || "Tại địa chỉ đã chọn"}</p>
-          </div>
-          <p style="font-size: 13px; color: #718096;">Bạn có thể theo dõi tiến trình đơn hàng trực tiếp trên ứng dụng FoodGo.</p>
-        </div>
-      `;
-      emailService.sendMail(user.email, `[FoodGo] Xác nhận đơn hàng ${orderCode}`, html);
-    }
-  } catch (e) {
-    console.error("[OrderService] Failed to send order confirmation email:", e.message);
-  }
+  // Đơn VNPay chỉ báo cho quán / tài xế sau khi thanh toán xong
+  if (isCOD) orderEvents.emit(detail.shopOrders[0]._id, "created");
 
   return detail;
 };
@@ -335,7 +316,9 @@ const cancelOrder = async (userId, orderId) => {
     await session.endSession();
   }
 
-  return getOrderDetail(userId, orderId);
+  const detail = await getOrderDetail(userId, orderId);
+  detail.shopOrders.forEach((so) => orderEvents.emit(so._id, "cancelled_by_buyer"));
+  return detail;
 };
 
 // Thêm hàm mới, đặt cạnh cancelOrder
@@ -406,6 +389,8 @@ const cancelExpiredUnpaidOrders = async () => {
           })
         );
         cancelledCount++;
+        const expired = await ShopOrder.find({ order_id: order._id }, { _id: 1 });
+        expired.forEach((so) => orderEvents.emit(so._id, "expired"));
       } finally {
         await session.endSession();
       }

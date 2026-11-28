@@ -1,5 +1,7 @@
 const { Report, ShopOrder, Shipment, User, Shop, Order } = require("../models");
 const ApiError = require("../utils/ApiError");
+const { storeImage } = require("../utils/imageStore");
+const { notifySoon, adminIds } = require("./notification.service");
 
 const createReport = async (userId, payload) => {
   const { shop_order_id, target_type = "shop", reason, description, images = [] } = payload;
@@ -31,8 +33,12 @@ const createReport = async (userId, payload) => {
     shipper_id,
     reason,
     description,
-    images: proofs,
+    images: await Promise.all(proofs.map((image) => storeImage(image))),
   });
+
+  adminIds().then((ids) =>
+    notifySoon(ids, { type: "report_new", title: "Có khiếu nại mới", body: report.reason, url: "/admin/reports" })
+  );
 
   return report;
 };
@@ -93,6 +99,12 @@ const resolveReport = async (reportId, resolution_note) => {
   report.status = "RESOLVED";
   report.resolution_note = resolution_note || "Đã kiểm tra và xử lý khiếu nại thành công";
   await report.save();
+  notifySoon(report.user_id, {
+    type: "report_resolved",
+    title: "Khiếu nại đã được xử lý",
+    body: report.resolution_note,
+    url: "/orders",
+  });
   return report;
 };
 

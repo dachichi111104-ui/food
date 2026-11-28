@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { loadLeaflet, DEFAULT_CENTER } from "../utils/map";
+import { loadLeaflet, DEFAULT_CENTER, TILE_URL, TILE_ATTRIBUTION } from "../utils/map";
 
 const ICONS = { shop: "🍜", customer: "🏠", shipper: "🛵", me: "📍" };
 
@@ -40,10 +40,7 @@ const LeafletMap = ({ markers = [], route = null, routeDashed = false, height = 
       .then((L) => {
         if (cancelled || !nodeRef.current) return;
         const map = L.map(nodeRef.current).setView([DEFAULT_CENTER.lat, DEFAULT_CENTER.lng], 13);
-        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-          maxZoom: 19,
-          attribution: "© OpenStreetMap",
-        }).addTo(map);
+        L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTRIBUTION }).addTo(map);
         map.on("click", (e) => handlersRef.current.onPick?.({ lat: e.latlng.lat, lng: e.latlng.lng }));
         mapRef.current = map;
         layerRef.current = L.layerGroup().addTo(map);
