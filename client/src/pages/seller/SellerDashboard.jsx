@@ -4,6 +4,7 @@ import DashboardLayout from "../../components/DashboardLayout";
 import { listMyShopOrders } from "../../services/shopOrder.service";
 import { getMyShopProducts } from "../../services/product.service";
 import { getMyShops } from "../../services/shop.service";
+import { orderTotal } from "../../utils/order";
 import { Star, Calendar, Store, Plus, DollarSign, ShoppingBag, CheckCircle, XCircle, TrendingUp, Loader2, ArrowUpRight, Clock } from "lucide-react";
 
 const SellerDashboard = () => {
@@ -42,7 +43,7 @@ const SellerDashboard = () => {
     setLoading(true);
     try {
       const params = selectedShopId ? { shop_id: selectedShopId } : {};
-      const orderRes = await listMyShopOrders(params);
+      const orderRes = await listMyShopOrders({ ...params, limit: 5000 });
       const prodRes = await getMyShopProducts(params);
       setOrders(orderRes.shopOrders || []);
       setProducts(prodRes.products || []);
@@ -103,8 +104,8 @@ const SellerDashboard = () => {
   const pendingOrders = filteredOrders.filter((o) => ["CONFIRMED", "PREPARING", "HANDED_TO_SHIPPER", "PENDING_PAYMENT"].includes(o.status));
   const cancelledOrders = filteredOrders.filter((o) => o.status === "CANCELLED");
 
-  // Total revenue includes food subtotal + shipping fee
-  const totalRevenue = completedOrders.reduce((sum, o) => sum + (o.subtotal_amount || 0) + (o.shipping_fee || 0), 0);
+  // Doanh thu = tiền món + phí giao - giảm giá
+  const totalRevenue = completedOrders.reduce((sum, o) => sum + orderTotal(o), 0);
   const avgOrderValue = completedOrders.length > 0 ? Math.round(totalRevenue / completedOrders.length) : 0;
 
   // Daily revenue breakdown grouping
@@ -115,7 +116,7 @@ const SellerDashboard = () => {
       dailyBreakdownMap[dayStr] = { date: dayStr, count: 0, revenue: 0 };
     }
     dailyBreakdownMap[dayStr].count += 1;
-    dailyBreakdownMap[dayStr].revenue += (o.subtotal_amount || 0) + (o.shipping_fee || 0);
+    dailyBreakdownMap[dayStr].revenue += orderTotal(o);
   });
   const dailyBreakdownList = Object.values(dailyBreakdownMap);
 

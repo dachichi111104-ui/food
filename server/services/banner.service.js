@@ -5,8 +5,10 @@ const listPublicBanners = async () => {
   const now = new Date();
   return await Banner.find({
     is_active: true,
-    $or: [{ start_date: { $lte: now } }, { start_date: null }],
-    $or: [{ end_date: { $gte: now } }, { end_date: null }],
+    $and: [
+      { $or: [{ start_date: { $lte: now } }, { start_date: null }] },
+      { $or: [{ end_date: { $gte: now } }, { end_date: null }] },
+    ],
   }).sort({ priority: -1, createdAt: -1 });
 };
 

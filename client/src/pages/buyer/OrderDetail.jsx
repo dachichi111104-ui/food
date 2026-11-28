@@ -5,6 +5,10 @@ import { createPayment } from "../../services/payment.service";
 import { useCart } from "../../context/CartContext";
 import { createReview, createShipperReview, getShipperReview } from "../../services/review.service";
 import { createReport } from "../../services/report.service";
+import DeliveryMap from "../../components/DeliveryMap";
+import usePolling from "../../hooks/usePolling";
+import { compressImage } from "../../utils/image";
+import { orderCode, money, isPaid } from "../../utils/order";
 import { ArrowLeft, Star, CheckCircle2, XCircle, Clock, Truck, Package, AlertCircle, Loader2, AlertTriangle, Upload, Camera, Bike, Store, CreditCard, RotateCcw } from "lucide-react";
 
 const SHOP_ORDER_STATUS = {
@@ -170,15 +174,31 @@ const OrderDetail = () => {
   const [proofImages, setProofImages] = useState([]);
   const [complaintSubmitting, setComplaintSubmitting] = useState(false);
   const [complaintMsg, setComplaintMsg] = useState("");
+  const [complaintError, setComplaintError] = useState("");
+  const [confirmCancel, setConfirmCancel] = useState(false);
 
   const fetchData = async () => {
-    setLoading(true);
     try { setData(await getOrderDetail(id)); }
     catch (err) { setError(err.response?.data?.message || "Không tải được đơn hàng"); }
     finally { setLoading(false); }
   };
 
-  useEffect(() => { fetchData(); }, [id]);
+  useEffect(() => {
+    setLoading(true);
+    setData(null);
+    setError("");
+    fetchData();
+  }, [id]);
+
+  // Tự cập nhật trạng thái và vị trí tài xế khi đơn còn đang xử lý
+  const isActiveOrder = Boolean(
+    data?.shopOrders?.some((so) => ["CONFIRMED", "PREPARING", "HANDED_TO_SHIPPER"].includes(so.status))
+  );
+  usePolling(
+    () => getOrderDetail(id).then(setData).catch(() => {}),
+    10000,
+    isActiveOrder
+  );
 
   const handleRetryPayment = async () => {
     setPaying(true);
@@ -209,27 +229,28 @@ const OrderDetail = () => {
 
   const handleCancel = async () => {
     setActionLoading(true);
-    try { await cancelOrder(id); fetchData(); }
-    catch (err) { setError(err.response?.data?.message || "Hủy đơn thất bại"); }
-    finally { setActionLoading(false); }
+    setError("");
+    try { setData(await cancelOrder(id)); }
+    catch (err) { setError(err.response?.data?.message || "Hủy đơn thất bại"); await fetchData(); }
+    finally { setActionLoading(false); setConfirmCancel(false); }
   };
 
-  const handleImageUpload = (e) => {
-    const files = Array.from(e.target.files || []);
-    files.forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = (evt) => {
-        if (evt.target?.result) {
-          setProofImages((prev) => [...prev, evt.target.result]);
-        }
-      };
-      reader.readAsDataURL(file);
-    });
+  const handleImageUpload = async (e) => {
+    const files = Array.from(e.target.files || []).slice(0, 4 - proofImages.length);
+    e.target.value = "";
+    setComplaintError("");
+    try {
+      const images = await Promise.all(files.map((file) => compressImage(file)));
+      setProofImages((prev) => [...prev, ...images].slice(0, 4));
+    } catch (err) {
+      setComplaintError(err.message);
+    }
   };
 
   const handleSubmitComplaint = async (e) => {
     e.preventDefault();
     setComplaintSubmitting(true);
+    setComplaintError("");
     try {
       await createReport({
         shop_order_id: complaintShopOrderId,
@@ -238,15 +259,15 @@ const OrderDetail = () => {
         description: complaintDesc,
         images: proofImages,
       });
-      setComplaintMsg(`Đã gửi khiếu nại (${targetType === "shop" ? "Chủ Quán" : "Tài xế Shipper"}) tới Admin! Admin sẽ xử lý hoàn tiền.`);
+      setComplaintMsg(`Đã gửi khiếu nại (${targetType === "shop" ? "Chủ Quán" : "Tài xế Shipper"}) tới Admin. Admin sẽ xem xét và xử lý.`);
       setTimeout(() => {
         setShowComplaintModal(false);
         setComplaintMsg("");
         setComplaintDesc("");
         setProofImages([]);
       }, 1800);
-    } catch {
-      setComplaintMsg("Gửi khiếu nại thất bại. Vui lòng thử lại!");
+    } catch (err) {
+      setComplaintError(err.response?.data?.message || "Gửi khiếu nại thất bại. Vui lòng thử lại!");
     } finally {
       setComplaintSubmitting(false);
     }
@@ -257,7 +278,7 @@ const OrderDetail = () => {
       <div className="spinner-wrap"><div className="spinner" /><span>Đang tải đơn hàng...</span></div>
     </div>
   );
-  if (error && !data) return (
+  if (!data) return (
     <div className="container" style={{ padding: "60px 32px", maxWidth: 640 }}>
       <div className="alert alert-error">{error}</div>
       <Link to="/orders" className="btn btn-outline" style={{ marginTop: 16 }}>← Lịch sử đơn hàng</Link>
@@ -268,6 +289,24 @@ const OrderDetail = () => {
 
   return (
     <div style={{ background: "var(--color-bg)", minHeight: "60vh", padding: "40px 0 64px" }}>
+      {confirmCancel && (
+        <div className="logout-modal-overlay" onClick={() => setConfirmCancel(false)}>
+          <div className="logout-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="logout-modal-icon"><XCircle size={24} color="var(--color-danger)" /></div>
+            <div className="logout-modal-title">Hủy đơn hàng này?</div>
+            <p className="logout-modal-desc">
+              Đơn {orderCode(order._id)} sẽ bị hủy. Nếu bạn đã thanh toán online, khoản tiền sẽ được chuyển sang chờ hoàn.
+            </p>
+            <div className="logout-modal-actions">
+              <button className="btn btn-outline" onClick={() => setConfirmCancel(false)}>Giữ đơn</button>
+              <button className="btn btn-danger" onClick={handleCancel} disabled={actionLoading}>
+                {actionLoading ? "Đang hủy..." : "Hủy đơn"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Complaint Modal */}
       {showComplaintModal && (
         <div className="logout-modal-overlay" onClick={() => setShowComplaintModal(false)}>
@@ -277,6 +316,7 @@ const OrderDetail = () => {
             </h3>
 
             {complaintMsg && <div className="alert alert-success" style={{ marginBottom: 14, fontSize: 13 }}>{complaintMsg}</div>}
+            {complaintError && <div className="alert alert-error" style={{ marginBottom: 14, fontSize: 13 }}>{complaintError}</div>}
 
             <form onSubmit={handleSubmitComplaint} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               {/* Target Selector */}
@@ -335,7 +375,7 @@ const OrderDetail = () => {
 
               {/* Upload Proof Images */}
               <div className="field">
-                <label>Hình ảnh minh chứng (đổ vỡ, hỏng đồ ăn...)</label>
+                <label>Hình ảnh minh chứng (tối đa 4 ảnh)</label>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   {proofImages.map((imgSrc, idx) => (
                     <div key={idx} style={{ position: "relative", width: 60, height: 60, borderRadius: 8, overflow: "hidden", border: "1px solid var(--color-border)" }}>
@@ -349,16 +389,18 @@ const OrderDetail = () => {
                       </button>
                     </div>
                   ))}
-                  <label className="btn btn-outline btn-sm" style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12 }}>
-                    <Camera size={14} /> Thêm ảnh
-                    <input type="file" accept="image/*" multiple onChange={handleImageUpload} style={{ display: "none" }} />
-                  </label>
+                  {proofImages.length < 4 && (
+                    <label className="btn btn-outline btn-sm" style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12 }}>
+                      <Camera size={14} /> Thêm ảnh
+                      <input type="file" accept="image/*" multiple onChange={handleImageUpload} style={{ display: "none" }} />
+                    </label>
+                  )}
                 </div>
               </div>
 
               <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 8 }}>
                 <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowComplaintModal(false)}>Hủy</button>
-                <button type="submit" className="btn btn-danger btn-sm" disabled={complaintSubmitting}>
+                <button type="submit" className="btn btn-danger btn-sm" disabled={complaintSubmitting || Boolean(complaintMsg)}>
                   {complaintSubmitting ? "Đang gửi..." : "Gửi khiếu nại tới Admin"}
                 </button>
               </div>
@@ -451,7 +493,7 @@ const OrderDetail = () => {
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
             <div>
               <h1 style={{ fontSize: "clamp(18px, 3vw, 22px)", marginBottom: 6 }}>
-                Đơn #{order._id.slice(-8).toUpperCase()}
+                Đơn {orderCode(order._id)}
               </h1>
               <p className="text-muted" style={{ fontSize: 13, marginBottom: 6 }}>
                 {new Date(order.createdAt).toLocaleString("vi-VN", {
@@ -463,15 +505,16 @@ const OrderDetail = () => {
                 <span className="badge badge-outline" style={{ fontSize: 12 }}>
                   {order.payment_method === "COD" ? "Thanh toán khi nhận hàng (COD)" : "Ví điện tử VNPAY"}
                 </span>
-                <span className={`badge ${
-                  order.payment_method === "COD"
-                    ? (order.status === "COMPLETED" || order.payment_status === "PAID" ? "badge-success" : "badge-warning")
-                    : (order.status === "PAID" || order.status === "COMPLETED" ? "badge-success" : "badge-warning")
-                }`} style={{ fontSize: 12 }}>
-                  {order.payment_method === "COD"
-                    ? (order.status === "COMPLETED" || order.payment_status === "PAID" ? "✓ Đã thanh toán (Thu COD)" : "⚠️ Chưa thanh toán (Chờ giao thu COD)")
-                    : (order.status === "PAID" || order.status === "COMPLETED" ? "✓ Đã thanh toán VNPAY" : "Chờ thanh toán VNPAY")
-                  }
+                <span className={`badge ${isPaid(order) ? "badge-success" : "badge-warning"}`} style={{ fontSize: 12 }}>
+                  {isPaid(order)
+                    ? "✓ Đã thanh toán"
+                    : order.payment_status === "REFUNDED"
+                    ? "Đã hoàn tiền"
+                    : order.status === "CANCELLED"
+                    ? "Đơn đã hủy"
+                    : order.payment_method === "COD"
+                    ? "Thanh toán khi nhận hàng"
+                    : "Chờ thanh toán VNPAY"}
                 </span>
               </div>
             </div>
@@ -493,7 +536,7 @@ const OrderDetail = () => {
                   {reordering ? "Đang thêm..." : "Mua lại đơn này"}
                 </button>
 
-                {order.status !== "CANCELLED" && shopOrders.length > 0 && shopOrders.every((so) => ["PENDING_PAYMENT", "CONFIRMED"].includes(so.status)) && (
+                {!["CANCELLED", "COMPLETED"].includes(order.status) && shopOrders.length > 0 && shopOrders.every((so) => ["PENDING_PAYMENT", "CONFIRMED"].includes(so.status)) && (
                   <>
                     {order.status === "PENDING_PAYMENT" && order.payment_method !== "COD" && (
                       <button
@@ -506,7 +549,7 @@ const OrderDetail = () => {
                         {paying ? "Đang kết nối..." : "Thanh toán lại"}
                       </button>
                     )}
-                    <button onClick={handleCancel} disabled={actionLoading} className="btn btn-danger btn-sm" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <button onClick={() => setConfirmCancel(true)} disabled={actionLoading} className="btn btn-danger btn-sm" style={{ display: "flex", alignItems: "center", gap: 6 }}>
                       <XCircle size={14} /> {actionLoading ? "Đang hủy..." : "Hủy đơn hàng"}
                     </button>
                   </>
@@ -529,7 +572,10 @@ const OrderDetail = () => {
             return (
               <div key={so._id} className="card card-body">
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20, flexWrap: "wrap", gap: 10 }}>
-                  <h3 style={{ fontSize: 15 }}>Chi tiết đơn</h3>
+                  <h3 style={{ fontSize: 15, display: "flex", alignItems: "center", gap: 8 }}>
+                    <Store size={16} color="var(--color-primary)" />
+                    {so.shop ? <Link to={`/shops/${so.shop.id}`} style={{ color: "var(--color-ink)" }}>{so.shop.name}</Link> : "Chi tiết đơn"}
+                  </h3>
                   <span className={`badge ${cfg.badge}`} style={{ display: "flex", alignItems: "center", gap: 5 }}>
                     <StatusIcon size={12} />
                     {cfg.label}
@@ -573,6 +619,49 @@ const OrderDetail = () => {
                   </div>
                 )}
 
+                {so.cancel_reason && ["CANCELLED", "REFUNDING", "REFUNDED"].includes(so.status) && (
+                  <div className="alert alert-warning" style={{ fontSize: 13, marginBottom: 16 }}>Ghi chú: {so.cancel_reason}</div>
+                )}
+
+                {so.status === "PREPARING" && so.ready_at && (
+                  <div className="alert alert-success" style={{ fontSize: 13, marginBottom: 16 }}>
+                    Món đã làm xong, đang chờ tài xế đến lấy.
+                  </div>
+                )}
+
+                {/* Giao hàng & bản đồ theo dõi */}
+                <div style={{ marginBottom: 18, padding: "12px 14px", background: "var(--color-cream-pale)", borderRadius: "var(--radius-sm)", border: "1px solid var(--color-border)", fontSize: 13.5, lineHeight: 1.7 }}>
+                  <div><strong>Người nhận:</strong> {so.recipient_name || "—"} {so.recipient_phone && `(${so.recipient_phone})`}</div>
+                  <div><strong>Giao đến:</strong> {so.shipping_address || "—"}</div>
+                  {so.delivery_note && <div><strong>Lưu ý cho tài xế:</strong> {so.delivery_note}</div>}
+                  {so.shipment?.shipper ? (
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--color-primary)", fontWeight: 700 }}>
+                      <Bike size={15} /> Tài xế {so.shipment.shipper.name}
+                      {so.shipment.shipper.phone && <a href={`tel:${so.shipment.shipper.phone}`}>· {so.shipment.shipper.phone}</a>}
+                    </div>
+                  ) : (
+                    ["CONFIRMED", "PREPARING", "HANDED_TO_SHIPPER"].includes(so.status) && (
+                      <div className="text-muted">Đang tìm tài xế nhận đơn...</div>
+                    )
+                  )}
+                </div>
+                {!["CANCELLED", "REFUNDING", "REFUNDED"].includes(so.status) && (so.shop || so.shipping_address) && (
+                  <div style={{ marginBottom: 18 }}>
+                    <DeliveryMap
+                      shop={so.shop}
+                      destination={{ name: so.recipient_name, address: so.shipping_address, location: so.delivery_location }}
+                      shipperLocation={so.shipment?.location}
+                      height={260}
+                      showDirections={false}
+                    />
+                    {["ASSIGNED", "HANDED_TO_SHIPPER"].includes(so.shipment?.status) && !so.shipment.location && (
+                      <p className="text-muted" style={{ fontSize: 12, marginTop: 6 }}>
+                        Vị trí tài xế sẽ hiện trên bản đồ khi tài xế bật chia sẻ vị trí.
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 {/* Items */}
                 <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 16 }}>
                   {so.items.map((item) => (
@@ -583,8 +672,9 @@ const OrderDetail = () => {
                           {item.variant_name_snapshot && <span className="text-muted"> · {item.variant_name_snapshot}</span>}
                           <span className="text-muted"> ×{item.quantity}</span>
                         </div>
-                        <span style={{ fontWeight: 700, flexShrink: 0 }}>{item.price_at_order.toLocaleString()}đ</span>
+                        <span style={{ fontWeight: 700, flexShrink: 0 }}>{money(item.price_at_order * item.quantity)}</span>
                       </div>
+                      {item.note && <div className="text-muted" style={{ fontSize: 12 }}>Ghi chú: {item.note}</div>}
                       {isCompletedOrDelivered && <ReviewBox item={item} />}
                     </div>
                   ))}
@@ -594,9 +684,22 @@ const OrderDetail = () => {
                 {isCompletedOrDelivered && <ShipperReviewBox shopOrderId={so._id} />}
 
                 <div className="divider-dashed" />
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 13.5, paddingTop: 12 }}>
-                  <span className="text-muted">Tạm tính + Ship</span>
-                  <span style={{ fontWeight: 600 }}>{(so.subtotal_amount + so.shipping_fee).toLocaleString()}đ</span>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13.5, paddingTop: 4 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span className="text-muted">Tạm tính</span><span>{money(so.subtotal_amount)}</span>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span className="text-muted">Phí giao hàng{so.distance_km != null && ` (${so.distance_km} km)`}</span>
+                    <span>{money(so.shipping_fee)}</span>
+                  </div>
+                  {so.discount_amount > 0 && (
+                    <div style={{ display: "flex", justifyContent: "space-between", color: "var(--color-success)" }}>
+                      <span>Giảm giá</span><span>-{money(so.discount_amount)}</span>
+                    </div>
+                  )}
+                  <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700 }}>
+                    <span>Tổng cộng</span><span>{money(order.total_amount)}</span>
+                  </div>
                 </div>
 
                 {isCompletedOrDelivered && (
@@ -618,7 +721,6 @@ const OrderDetail = () => {
           })}
         </div>
       </div>
-      <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
     </div>
   );
 };

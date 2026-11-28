@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { GoogleLogin } from "@react-oauth/google";
 import { Mail, Lock, Eye, EyeOff, User, Phone, Utensils, Loader2, ChevronRight, ShoppingBag, Store, Truck, CheckCircle2 } from "lucide-react";
@@ -28,7 +28,12 @@ const ROLES = [
 const Register = () => {
   const { register, loginGoogle } = useAuth();
   const navigate = useNavigate();
-  const [form, setForm] = useState({ name: "", email: "", password: "", phone: "", role: "buyer" });
+  const [searchParams] = useSearchParams();
+  const requestedRole = searchParams.get("role");
+  const [form, setForm] = useState({
+    name: "", email: "", password: "", phone: "",
+    role: ROLES.some((r) => r.value === requestedRole) ? requestedRole : "buyer",
+  });
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -65,7 +70,7 @@ const Register = () => {
   };
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", minHeight: "100vh" }}>
+    <div className="auth-split">
       {/* ── Left panel ── */}
       <div className="panel-hero" style={{
         display: "flex", flexDirection: "column", justifyContent: "center",

@@ -27,6 +27,12 @@ const shopOrderSchema = new mongoose.Schema(
     recipient_name: { type: String, default: "" },
     recipient_phone: { type: String, default: "" },
     shipping_address: { type: String, default: "" },
+    delivery_note: { type: String, trim: true, maxlength: 300, default: "" },
+    delivery_location: {
+      lat: { type: Number },
+      lng: { type: Number },
+    },
+    distance_km: { type: Number, default: null },
     voucher_id: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Voucher",
@@ -50,6 +56,8 @@ const shopOrderSchema = new mongoose.Schema(
       required: true,
     },
     cancel_reason: { type: String, trim: true },
+    // Thời điểm quán báo món đã làm xong (chờ tài xế đến lấy)
+    ready_at: { type: Date, default: null },
   },
   { timestamps: true }
 );

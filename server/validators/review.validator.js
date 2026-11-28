@@ -8,4 +8,11 @@ const createReviewRules = [
   validate,
 ];
 
-module.exports = { createReviewRules };
+const createShipperReviewRules = [
+  body("shop_order_id").notEmpty().withMessage("Thiếu mã đơn hàng"),
+  body("rating").isInt({ min: 1, max: 5 }).withMessage("Số sao phải từ 1 đến 5"),
+  body("comment").optional().trim(),
+  validate,
+];
+
+module.exports = { createReviewRules, createShipperReviewRules };

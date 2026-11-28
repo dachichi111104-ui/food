@@ -45,7 +45,7 @@ const Login = () => {
   };
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", minHeight: "100vh" }}>
+    <div className="auth-split">
       {/* ── Left panel ── */}
       <div className="panel-hero" style={{
         display: "flex", flexDirection: "column", justifyContent: "center",

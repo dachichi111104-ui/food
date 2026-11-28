@@ -12,7 +12,10 @@ const processChatMessage = async (userId, userMessage) => {
 
   // ────────────── 1. SELLER ASSISTANT ──────────────
   if (role === "seller") {
-    const myShop = await Shop.findOne({ user_id: userId });
+    const myShops = await Shop.find({ user_id: userId });
+    const myShop = myShops[0];
+    const myShopIds = myShops.map((s) => s._id);
+    const myShopLabel = myShops.length > 1 ? `${myShops.length} quán của bạn` : `quán "${myShop?.name}"`;
     if (!myShop) {
       return {
         reply: "Bạn chưa đăng ký quán ăn. Hãy vào phần 'Quản lý Shop' để điền thông tin và tạo quán ăn mới nhé!",
@@ -21,24 +24,27 @@ const processChatMessage = async (userId, userMessage) => {
     }
 
     if (msg.includes("doanh thu") || msg.includes("thống kê") || msg.includes("báo cáo")) {
-      const orders = await ShopOrder.find({ shop_id: myShop._id, status: "COMPLETED" });
-      const totalRev = orders.reduce((sum, o) => sum + (o.subtotal_amount || 0), 0);
+      const orders = await ShopOrder.find({ shop_id: { $in: myShopIds }, status: { $in: ["COMPLETED", "DELIVERED"] } });
+      const totalRev = orders.reduce(
+        (sum, o) => sum + (o.subtotal_amount || 0) + (o.shipping_fee || 0) - (o.discount_amount || 0),
+        0
+      );
       return {
-        reply: `✦ Báo cáo Shop "${myShop.name}":\n• Tổng doanh thu từ đơn hoàn tất: ${totalRev.toLocaleString()}đ\n• Số đơn đã phục vụ thành công: ${orders.length} đơn.\n\nBạn có thể lọc theo khoảng ngày cụ thể tại Bảng thống kê!`,
+        reply: `✦ Báo cáo ${myShopLabel}:\n• Tổng doanh thu từ đơn hoàn tất: ${totalRev.toLocaleString()}đ\n• Số đơn đã phục vụ thành công: ${orders.length} đơn.\n\nBạn có thể lọc theo khoảng ngày cụ thể tại Bảng thống kê!`,
         action: "view_dashboard",
       };
     }
 
     if (msg.includes("đơn hàng") || msg.includes("cần chuẩn bị") || msg.includes("đang xử lý")) {
-      const pendingOrders = await ShopOrder.find({ shop_id: myShop._id, status: { $in: ["CONFIRMED", "PREPARING"] } });
+      const pendingOrders = await ShopOrder.find({ shop_id: { $in: myShopIds }, status: { $in: ["CONFIRMED", "PREPARING"] } });
       return {
-        reply: `Quán "${myShop.name}" hiện đang có ${pendingOrders.length} đơn hàng cần xử lý.\n\nVui lòng vào mục "Đơn hàng của shop" để xác nhận Bắt đầu chuẩn bị hoặc Bàn giao cho Shipper!`,
+        reply: `Hiện ${myShopLabel} đang có ${pendingOrders.length} đơn hàng cần xử lý.\n\nVui lòng vào mục "Đơn hàng của shop" để xác nhận Bắt đầu chuẩn bị hoặc Bàn giao cho Shipper!`,
         action: "view_shop_orders",
       };
     }
 
     if (msg.includes("thực đơn") || msg.includes("món ăn") || msg.includes("thêm món")) {
-      const prodCount = await Product.countDocuments({ shop_id: myShop._id });
+      const prodCount = await Product.countDocuments({ shop_id: { $in: myShopIds } });
       return {
         reply: `Quán của bạn đang có ${prodCount} món ăn trong thực đơn. Bạn có thể thêm món mới, cập nhật giá hoặc điều chỉnh tồn kho bất kỳ lúc nào.`,
         action: "view_products",
@@ -52,10 +58,16 @@ const processChatMessage = async (userId, userMessage) => {
 
   // ────────────── 2. SHIPPER ASSISTANT ──────────────
   if (role === "shipper") {
+    if (msg.includes("phí ship") || msg.includes("tính phí") || msg.includes("chỉ đường") || msg.includes("bản đồ")) {
+      return {
+        reply: "Phí giao hàng: 12.000đ cho 2km đầu + 3.000đ mỗi km tiếp theo (khi quán và địa chỉ giao đã có vị trí trên bản đồ), nếu chưa có vị trí thì tính cố định 15.000đ.\n\nBấm \"Xem bản đồ\" trên từng đơn để xem lộ trình.",
+        action: "my_shipments",
+      };
+    }
     if (msg.includes("đơn khả dụng") || msg.includes("nhận đơn") || msg.includes("đơn gần đây")) {
       const count = await Shipment.countDocuments({ status: "UNASSIGNED" });
       return {
-        reply: `Hiện đang có ${count} đơn hàng chờ giao trên hệ thống.\n\nCông thức phí ship dành cho bạn: 12.000đ cho 2km đầu + 3.000đ/km phát sinh. Hãy chọn đơn tiện đường nhất nhé!`,
+        reply: `Hiện đang có ${count} đơn hàng chờ giao trên hệ thống.\n\nMở bản đồ trên từng đơn để chọn đơn tiện đường nhất nhé!`,
         action: "available_shipments",
       };
     }
@@ -63,7 +75,7 @@ const processChatMessage = async (userId, userMessage) => {
     if (msg.includes("đơn của tôi") || msg.includes("đang giao") || msg.includes("lấy hàng")) {
       const myShipments = await Shipment.find({ shipper_id: userId, status: { $in: ["ASSIGNED", "HANDED_TO_SHIPPER"] } });
       return {
-        reply: `Bạn đang có ${myShipments.length} đơn hàng đang thực hiện.\n\nMở tab "Đơn của tôi" để bấm Dẫn đường Google Maps tới quán lấy hàng hoặc tới nhà khách!`,
+        reply: `Bạn đang có ${myShipments.length} đơn hàng đang thực hiện.\n\nMở tab "Đơn của tôi" để xem bản đồ và dẫn đường tới quán lấy hàng hoặc tới nhà khách!`,
         action: "my_shipments",
       };
     }
@@ -97,6 +109,19 @@ const processChatMessage = async (userId, userMessage) => {
   }
 
   // ────────────── 4. BUYER ASSISTANT (Default) ──────────────
+  if (msg.includes("nhiều quán") || msg.includes("cùng lúc") || msg.includes("2 quán") || msg.includes("hai quán")) {
+    return {
+      reply: "Mỗi đơn hàng trên FoodGo chỉ gồm món của 1 quán. Giỏ hàng vẫn lưu được món của nhiều quán, nhưng bạn thanh toán từng quán một (mỗi quán một đơn riêng).",
+    };
+  }
+
+  if (msg.includes("bản đồ") || msg.includes("theo dõi") || msg.includes("tài xế đang ở đâu")) {
+    return {
+      reply: "Mở chi tiết đơn hàng để xem bản đồ: vị trí quán, địa chỉ giao và vị trí tài xế (khi tài xế bật chia sẻ vị trí).",
+      action: userId ? "view_orders" : "login",
+    };
+  }
+
   if (msg.includes("đơn hàng") || msg.includes("đơn của tôi") || msg.includes("trạng thái đơn")) {
     if (!userId) {
       return {
@@ -111,7 +136,7 @@ const processChatMessage = async (userId, userMessage) => {
       };
     }
     const orderSummaries = orders.map(
-      (o) => `• Đơn #${o._id.toString().slice(-6).toUpperCase()} - ${o.total_amount.toLocaleString()}đ (${translateStatus(o.status)})`
+      (o) => `• Đơn #${o._id.toString().slice(-8).toUpperCase()} - ${o.total_amount.toLocaleString()}đ (${translateStatus(o.status)})`
     );
     return {
       reply: `Dưới đây là 3 đơn hàng gần nhất của bạn:\n${orderSummaries.join("\n")}\n\nBạn có thể nhấn vào mục "Lịch sử đơn hàng" trên thanh điều hướng để xem chi tiết.`,
@@ -134,7 +159,13 @@ const processChatMessage = async (userId, userMessage) => {
   }
 
   if (msg.includes("khuyến mãi") || msg.includes("voucher") || msg.includes("giảm giá") || msg.includes("ưu đãi")) {
-    const vouchers = await Voucher.find({ is_active: true }).sort({ discount_value: -1 }).limit(4);
+    const now = new Date();
+    const vouchers = await Voucher.find({
+      is_active: true,
+      shop_id: null,
+      valid_from: { $lte: now },
+      valid_to: { $gte: now },
+    }).sort({ discount_value: -1 }).limit(4);
     if (!vouchers.length) {
       return { reply: "Hiện tại chưa có mã giảm giá chung. Đừng quên theo dõi banner để nhận quà nhé!" };
     }
@@ -149,7 +180,7 @@ const processChatMessage = async (userId, userMessage) => {
 
   if (msg.includes("đặt món") || msg.includes("đặt hàng") || msg.includes("thanh toán") || msg.includes("cod")) {
     return {
-      reply: `Quy trình đặt món trên FoodGo vô cùng đơn giản:\n1. Chọn quán ăn & món ăn yêu thích.\n2. Thêm vào giỏ hàng và chọn địa chỉ giao hàng.\n3. Chọn phương thức thanh toán: Ví điện tử VNPay hoặc Thanh toán khi nhận hàng (COD).\n4. Xác nhận đặt đơn và chờ shipper giao hàng tận nơi!`,
+      reply: `Quy trình đặt món trên FoodGo vô cùng đơn giản:\n1. Chọn quán ăn & món ăn yêu thích.\n2. Thêm vào giỏ hàng (mỗi đơn chỉ gồm món của 1 quán) và chọn địa chỉ giao hàng.\n3. Chọn phương thức thanh toán: Ví điện tử VNPay hoặc Thanh toán khi nhận hàng (COD).\n4. Xác nhận đặt đơn và chờ shipper giao hàng tận nơi!`,
     };
   }
 
@@ -174,6 +205,7 @@ const translateStatus = (status) => {
     PENDING_PAYMENT: "Chờ thanh toán",
     PAID: "Đã thanh toán",
     CANCELLED: "Đã hủy",
+    UNPAID_COD: "Chờ giao - thu tiền khi nhận",
     COMPLETED: "Hoàn tất",
     CONFIRMED: "Đã xác nhận",
     PREPARING: "Đang chuẩn bị",

@@ -38,6 +38,7 @@ const ShopApproval = () => {
 
   const handleApprove = async (id, status) => {
     setActionLoading(id);
+    setError("");
     try { await approveShop(id, status); fetchShops(); }
     catch (err) { setError(err.response?.data?.message || "Thao tác thất bại"); }
     finally { setActionLoading(null); }
@@ -66,7 +67,7 @@ const ShopApproval = () => {
       )}
 
       {!loading && shops.length > 0 && (
-        <div className="card" style={{ overflow: "hidden" }}>
+        <div className="card table-scroll">
           <table className="simple-table">
             <thead>
               <tr><th>Tên shop</th><th>Địa chỉ</th><th>Trạng thái</th><th style={{ textAlign: "right" }}>Thao tác quản lý</th></tr>

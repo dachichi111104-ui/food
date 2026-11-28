@@ -18,5 +18,14 @@ const listMessages = async (req, res, next) => {
   }
 };
 
-module.exports = { sendMessage, listMessages };
+const listThreads = async (req, res, next) => {
+  try {
+    const threads = await messageService.listSupportThreads();
+    res.status(200).json({ threads });
+  } catch (err) {
+    next(err);
+  }
+};
+
+module.exports = { sendMessage, listMessages, listThreads };
 

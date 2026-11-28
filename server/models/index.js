@@ -18,4 +18,5 @@ module.exports = {
   Favorite: require("./Favorite.model"),
   Banner: require("./Banner.model"),
   ShipperReview: require("./ShipperReview.model"),
+  Message: require("./Message.model"),
 };

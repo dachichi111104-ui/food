@@ -20,6 +20,8 @@ const {
   Order, ShopOrder, OrderItem, Shipment, Review, Cart, CartItem, Banner,
 } = require("./models");
 
+const shopLocations = require("./scripts/demoShopLocations");
+
 const hash = (pw) => bcrypt.hashSync(pw, 10);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
@@ -347,6 +349,7 @@ async function seed() {
       ward: s.ward,
       street: s.street,
       house_number: s.house_number,
+      ...shopLocations[s.name],
       logo_url: s.logo,
       cover_url: s.cover,
       status: "approved",
@@ -404,13 +407,27 @@ async function seed() {
   for (let i = 0; i < 5; i++) {
     const buyer = buyers[i];
     const shop = createdShops[i];
-    const shopVariant = createdVariants.find(v => v.price > 0);
-    const order = await Order.create({ user_id: buyer._id, total_amount: shopVariant.price + 15000, status: "PAID" });
-    const shopOrder = await ShopOrder.create({ order_id: order._id, shop_id: shop._id, subtotal_amount: shopVariant.price, shipping_fee: 15000, status: "COMPLETED" });
+    const shopProduct = createdProducts.find(p => p.shop_id.equals(shop._id));
+    const shopVariant = createdVariants.find(v => v.product_id.equals(shopProduct._id));
+    const delivery = {
+      recipient_name: buyer.name,
+      recipient_phone: buyer.phone,
+      shipping_address: "1 Lê Lợi, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh",
+      payment_method: "VNPAY",
+      payment_status: "PAID",
+    };
+    const order = await Order.create({
+      user_id: buyer._id, shop_id: shop._id, subtotal_amount: shopVariant.price,
+      total_amount: shopVariant.price + 15000, status: "COMPLETED", ...delivery,
+    });
+    const shopOrder = await ShopOrder.create({
+      order_id: order._id, shop_id: shop._id, subtotal_amount: shopVariant.price,
+      shipping_fee: 15000, status: "COMPLETED", ...delivery,
+    });
     const orderItem = await OrderItem.create({
       shop_order_id: shopOrder._id,
       variant_id: shopVariant._id,
-      product_name_snapshot: "Món ăn mẫu",
+      product_name_snapshot: shopProduct.name,
       variant_name_snapshot: shopVariant.name,
       quantity: 1,
       price_at_order: shopVariant.price

@@ -1,9 +1,32 @@
 const { Product, ProductVariant, Shop, OrderItem, ShopOrder, Review } = require("../models");
 const ApiError = require("../utils/ApiError");
 
+/** Chuẩn hoá & kiểm tra danh sách loại (size) của món */
+const parseVariants = (input) => {
+  let list = input;
+  if (typeof input === "string") {
+    try {
+      list = JSON.parse(input);
+    } catch {
+      throw new ApiError(400, "Danh sách loại món không hợp lệ");
+    }
+  }
+  if (!Array.isArray(list) || list.length === 0) {
+    throw new ApiError(400, "Món ăn cần ít nhất 1 loại");
+  }
+  return list.map((v) => {
+    const name = String(v?.name || "").trim();
+    const price = Number(v?.price);
+    const stock = Number(v?.stock);
+    if (!name || !Number.isFinite(price) || price < 0 || !Number.isInteger(stock) || stock < 0) {
+      throw new ApiError(400, "Mỗi loại cần tên, giá không âm và tồn kho là số nguyên không âm");
+    }
+    return { _id: v._id, name, price, stock };
+  });
+};
+
 const createProduct = async (shopId, data) => {
-  const variants =
-    typeof data.variants === "string" ? JSON.parse(data.variants) : data.variants;
+  const variants = parseVariants(data.variants);
 
   const product = await Product.create({
     shop_id: shopId,
@@ -26,11 +49,60 @@ const createProduct = async (shopId, data) => {
   return { product, variants: variantDocs };
 };
 
-const updateProduct = async (shopId, productId, data) => {
-  const product = await Product.findOne({ _id: productId, shop_id: shopId });
-  if (!product) {
-    throw new ApiError(404, "Product not found or not owned by your shop");
+/** Món ăn phải thuộc một trong các quán của người dùng */
+const getOwnedProduct = async (userId, productId) => {
+  const product = await Product.findById(productId);
+  const owned = product && (await Shop.exists({ _id: product.shop_id, user_id: userId }));
+  if (!owned) {
+    throw new ApiError(404, "Không tìm thấy món ăn thuộc quán của bạn");
   }
+  return product;
+};
+
+const getMyProductDetail = async (userId, productId) => {
+  const product = await getOwnedProduct(userId, productId);
+  const variants = await ProductVariant.find({ product_id: product._id, is_active: true });
+  return { product, variants };
+};
+
+/** Cập nhật loại món: sửa loại cũ, thêm loại mới, ẩn loại bị xoá khỏi danh sách */
+const syncVariants = async (productId, input) => {
+  const incoming = parseVariants(input);
+  const current = await ProductVariant.find({ product_id: productId });
+  const byId = new Map(current.map((v) => [String(v._id), v]));
+
+  for (const v of incoming) {
+    if (!v._id) continue;
+    const existing = byId.get(String(v._id));
+    if (!existing) throw new ApiError(400, "Loại món không thuộc sản phẩm này");
+    if (v.stock < existing.reserved_quantity) {
+      throw new ApiError(
+        400,
+        `Loại "${v.name}" đang có ${existing.reserved_quantity} phần chờ thanh toán, tồn kho không thể thấp hơn`
+      );
+    }
+  }
+
+  const kept = new Set();
+  for (const v of incoming) {
+    if (v._id) {
+      kept.add(String(v._id));
+      await ProductVariant.updateOne(
+        { _id: v._id },
+        { name: v.name, price: v.price, stock: v.stock, is_active: true }
+      );
+    } else {
+      await ProductVariant.create({ product_id: productId, name: v.name, price: v.price, stock: v.stock });
+    }
+  }
+  await ProductVariant.updateMany(
+    { product_id: productId, _id: { $in: current.filter((v) => !kept.has(String(v._id))).map((v) => v._id) } },
+    { is_active: false }
+  );
+};
+
+const updateProduct = async (userId, productId, data) => {
+  const product = await getOwnedProduct(userId, productId);
 
   if (data.name) product.name = data.name;
   if (data.description !== undefined) product.description = data.description;
@@ -38,15 +110,14 @@ const updateProduct = async (shopId, productId, data) => {
   if (data.image_url) product.image_url = data.image_url;
   if (data.is_active !== undefined) product.is_active = data.is_active;
 
+  await product.validate();
+  if (data.variants !== undefined) await syncVariants(product._id, data.variants);
   await product.save();
   return product;
 };
 
-const deleteProduct = async (shopId, productId) => {
-  const product = await Product.findOne({ _id: productId, shop_id: shopId });
-  if (!product) {
-    throw new ApiError(404, "Product not found or not owned by your shop");
-  }
+const deleteProduct = async (userId, productId) => {
+  const product = await getOwnedProduct(userId, productId);
   // Soft delete: chỉ ẩn đi, không xoá cứng để giữ toàn vẹn dữ liệu Order cũ
   product.is_active = false;
   await product.save();
@@ -56,7 +127,7 @@ const deleteProduct = async (shopId, productId) => {
 const getMyShopProducts = async (shopId) => {
   const products = await Product.find({ shop_id: shopId }).sort({ createdAt: -1 });
   const productIds = products.map((p) => p._id);
-  const variants = await ProductVariant.find({ product_id: { $in: productIds } });
+  const variants = await ProductVariant.find({ product_id: { $in: productIds }, is_active: true });
 
   const raw = products.map((p) => ({
     ...p.toObject(),
@@ -202,6 +273,7 @@ module.exports = {
   createProduct,
   updateProduct,
   deleteProduct,
+  getMyProductDetail,
   getMyShopProducts,
   listPublicProducts,
   getPublicProductDetail,

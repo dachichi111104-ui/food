@@ -15,9 +15,15 @@ const shipmentSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ["UNASSIGNED", "ASSIGNED", "HANDED_TO_SHIPPER", "DELIVERED"],
+      enum: ["UNASSIGNED", "ASSIGNED", "HANDED_TO_SHIPPER", "DELIVERED", "CANCELLED"],
       default: "UNASSIGNED",
       required: true,
+    },
+    // Vị trí GPS gần nhất do tài xế gửi lên khi đang giao
+    location: {
+      lat: { type: Number },
+      lng: { type: Number },
+      updated_at: { type: Date },
     },
   },
   { timestamps: true }

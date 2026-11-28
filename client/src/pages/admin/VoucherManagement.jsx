@@ -3,6 +3,11 @@ import { listAllVouchers, createVoucher, deleteVoucher } from "../../services/vo
 import { listPublicShops } from "../../services/shop.service";
 import { Ticket, Plus, Trash2, Tag, Calendar, AlertCircle, CheckCircle2, Loader2, X, Store, Percent, DollarSign, Globe } from "lucide-react";
 
+/** Định dạng cho input datetime-local theo giờ của máy */
+const toLocalInput = (date) =>
+  new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+const inDays = (days) => toLocalInput(new Date(Date.now() + days * 24 * 60 * 60 * 1000));
+
 const VoucherManagement = () => {
   const [vouchers, setVouchers] = useState([]);
   const [shops, setShops] = useState([]);
@@ -20,8 +25,8 @@ const VoucherManagement = () => {
   const [discountValue, setDiscountValue] = useState(10);
   const [minOrderAmount, setMinOrderAmount] = useState(0);
   const [maxDiscountAmount, setMaxDiscountAmount] = useState("");
-  const [validFrom, setValidFrom] = useState(new Date().toISOString().slice(0, 16));
-  const [validTo, setValidTo] = useState(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16));
+  const [validFrom, setValidFrom] = useState(() => inDays(0));
+  const [validTo, setValidTo] = useState(() => inDays(30));
   const [usageLimit, setUsageLimit] = useState("");
   const [shopId, setShopId] = useState(""); // "" = Toàn sàn
 
@@ -54,8 +59,8 @@ const VoucherManagement = () => {
     setDiscountValue(10);
     setMinOrderAmount(0);
     setMaxDiscountAmount("");
-    setValidFrom(new Date().toISOString().slice(0, 16));
-    setValidTo(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16));
+    setValidFrom(inDays(0));
+    setValidTo(inDays(30));
     setUsageLimit("");
     setShopId("");
     setShowModal(true);

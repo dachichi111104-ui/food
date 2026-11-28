@@ -1,13 +1,18 @@
 import { useState, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { getMyShopProducts, deleteProduct } from "../../services/product.service";
-import { listPublicCategories } from "../../services/shop.service";
+import { getMyShopProducts, deleteProduct, updateProduct } from "../../services/product.service";
+import { listPublicCategories, getMyShops } from "../../services/shop.service";
 import DashboardLayout from "../../components/DashboardLayout";
-import { Plus, Pencil, EyeOff, Package, CheckCircle2, ImageOff, Star, ShoppingBag } from "lucide-react";
+import { Plus, Pencil, Eye, EyeOff, Package, CheckCircle2, ImageOff, Star, ShoppingBag } from "lucide-react";
 
 const ProductManagement = () => {
-  const [searchParams] = useSearchParams();
-  const shopId = searchParams.get("shop_id");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [shops, setShops] = useState([]);
+  const [shopsLoaded, setShopsLoaded] = useState(false);
+  const requestedShop = searchParams.get("shop_id");
+  // Mặc định: quán đã duyệt đầu tiên của chủ quán
+  const shopId =
+    requestedShop || (shops.find((s) => s.status === "approved") || shops[shops.length - 1])?._id || null;
   const [products, setProducts] = useState([]);
   const [categoryMap, setCategoryMap] = useState({});
   const [loading, setLoading] = useState(true);
@@ -27,6 +32,14 @@ const ProductManagement = () => {
   };
 
   useEffect(() => {
+    getMyShops()
+      .then((data) => setShops(data.shops || []))
+      .catch(() => {})
+      .finally(() => setShopsLoaded(true));
+  }, []);
+
+  useEffect(() => {
+    if (!shopsLoaded) return;
     fetchProducts();
     listPublicCategories()
       .then((data) => {
@@ -35,7 +48,17 @@ const ProductManagement = () => {
         setCategoryMap(map);
       })
       .catch(() => {});
-  }, [shopId]);
+  }, [shopId, shopsLoaded]);
+
+  const restoreProduct = async (id) => {
+    setError("");
+    try {
+      await updateProduct(id, { is_active: true });
+      fetchProducts();
+    } catch (err) {
+      setError(err.response?.data?.message || "Không bán lại được món ăn");
+    }
+  };
 
   const confirmHideProduct = async () => {
     if (!deleteTarget) return;
@@ -67,10 +90,18 @@ const ProductManagement = () => {
       title="Quản lý sản phẩm"
       subtitle={!loading ? `${products.length} sản phẩm` : ""}
       actions={
-        <Link to="/seller/products/new" className="btn btn-primary"
-          style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-          <Plus size={16} /> Thêm món mới
-        </Link>
+        <>
+          {shops.length > 1 && (
+            <select className="input" aria-label="Chọn quán" value={shopId || ""} style={{ width: "auto" }}
+              onChange={(e) => setSearchParams({ shop_id: e.target.value })}>
+              {shops.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
+            </select>
+          )}
+          <Link to={`/seller/products/new${shopId ? `?shop_id=${shopId}` : ""}`} className="btn btn-primary"
+            style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+            <Plus size={16} /> Thêm món mới
+          </Link>
+        </>
       }
     >
       {/* Modal xác nhận ẩn món */}
@@ -100,7 +131,7 @@ const ProductManagement = () => {
           <div style={{ marginBottom: 16 }}><Package size={48} style={{ opacity: 0.2, margin: "0 auto", color: "var(--color-muted)" }} /></div>
           <div className="empty-state-title">Chưa có sản phẩm nào</div>
           <p className="empty-state-desc" style={{ marginBottom: 24 }}>Thêm món ăn đầu tiên để bắt đầu nhận đơn hàng.</p>
-          <Link to="/seller/products/new" className="btn btn-primary"
+          <Link to={`/seller/products/new${shopId ? `?shop_id=${shopId}` : ""}`} className="btn btn-primary"
             style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
             <Plus size={15} /> Thêm món mới
           </Link>
@@ -207,10 +238,15 @@ const ProductManagement = () => {
                             style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "4px 8px", fontSize: 12 }}>
                             <Pencil size={12} /> Sửa
                           </Link>
-                          {p.is_active && (
+                          {p.is_active ? (
                             <button onClick={() => setDeleteTarget(p._id)} className="btn btn-danger btn-sm"
                               style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "4px 8px", fontSize: 12 }}>
                               <EyeOff size={12} /> Ẩn
+                            </button>
+                          ) : (
+                            <button onClick={() => restoreProduct(p._id)} className="btn btn-primary btn-sm"
+                              style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "4px 8px", fontSize: 12, whiteSpace: "nowrap" }}>
+                              <Eye size={12} /> Bán lại
                             </button>
                           )}
                         </div>

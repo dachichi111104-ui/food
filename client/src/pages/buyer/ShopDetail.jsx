@@ -4,6 +4,7 @@ import { getShop } from "../../services/shop.service";
 import { listProducts } from "../../services/product.service";
 import { toggleFavorite, checkIsFavorite } from "../../services/favorite.service";
 import ProductCustomizationModal from "../../components/ProductCustomizationModal";
+import DeliveryMap from "../../components/DeliveryMap";
 import { useAuth } from "../../context/AuthContext";
 import { MapPin, Star, Utensils, ChevronRight, Store, ArrowLeft, Heart, ShoppingCart } from "lucide-react";
 
@@ -177,7 +178,7 @@ const ShopDetail = () => {
               )}
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: 24, flexShrink: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 20, flexWrap: "wrap" }}>
               <div style={{ textAlign: "center" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 5, fontFamily: "var(--font-display)", fontSize: 20, fontWeight: 700, color: "var(--color-primary)" }}>
                   <Star size={18} fill="var(--color-gold)" color="var(--color-gold)" />
@@ -228,7 +229,9 @@ const ShopDetail = () => {
           ) : (
             <div className="grid-food">
               {products.map((product) => {
-                const minPrice = product.variants?.[0]?.price;
+                const prices = (product.variants || []).map((v) => v.price);
+                const minPrice = prices.length ? Math.min(...prices) : null;
+                const soldOut = !(product.variants || []).some((v) => v.available > 0);
                 return (
                   <div key={product._id} className="food-card" style={{ position: "relative" }}>
                     <Link to={`/products/${product._id}`} style={{ textDecoration: "none", color: "inherit" }}>
@@ -263,9 +266,9 @@ const ShopDetail = () => {
                       </Link>
 
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 10 }}>
-                        {minPrice && (
+                        {minPrice != null && (
                           <div className="food-card-price">
-                            Từ {minPrice.toLocaleString()}đ
+                            {soldOut ? "Hết hàng" : `Từ ${minPrice.toLocaleString()}đ`}
                           </div>
                         )}
 
@@ -278,9 +281,11 @@ const ShopDetail = () => {
                           )}
 
                           {/* Quick Add Button */}
-                          <button
+                          {(!user || user.role === "buyer") && <button
                             type="button"
                             onClick={() => setSelectedProduct(product)}
+                            disabled={soldOut}
+                            aria-label={`Thêm ${product.name} vào giỏ`}
                             className="btn btn-primary btn-sm"
                             style={{
                               borderRadius: "50%",
@@ -294,7 +299,7 @@ const ShopDetail = () => {
                             title="Thêm món nhanh"
                           >
                             <ShoppingCart size={15} />
-                          </button>
+                          </button>}
                         </div>
                       </div>
                     </div>
@@ -304,6 +309,16 @@ const ShopDetail = () => {
             </div>
 
           )}
+
+          {/* ── Vị trí quán ── */}
+          <div style={{ marginTop: 40 }}>
+            <div className="section-heading">
+              <h2>Vị trí quán</h2>
+            </div>
+            <div className="card card-body">
+              <DeliveryMap shop={{ name: shop.name, address: shop.address, location: shop }} height={300} />
+            </div>
+          </div>
         </div>
       </div>
     </div>

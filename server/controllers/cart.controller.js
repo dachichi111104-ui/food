@@ -1,4 +1,5 @@
 const cartService = require("../services/cart.service");
+const { parseLocation } = require("../utils/geo");
 
 const getCart = async (req, res, next) => {
   try {
@@ -20,7 +21,7 @@ const addItem = async (req, res, next) => {
 
 const updateItem = async (req, res, next) => {
   try {
-    const item = await cartService.updateItem(req.user.id, req.params.id, req.body.quantity);
+    const item = await cartService.updateItem(req.user.id, req.params.id, req.body.quantity, req.body.note);
     res.status(200).json({ item });
   } catch (err) {
     next(err);
@@ -39,7 +40,12 @@ const removeItem = async (req, res, next) => {
 // Preview: xem trước thông tin đơn hàng theo quán ăn
 const previewCheckout = async (req, res, next) => {
   try {
-    const result = await cartService.getCartGroupedByShop(req.user.id, req.query.shop_id);
+    const { shop_id, item_ids, lat, lng } = req.query;
+    const result = await cartService.getCheckoutPreview(req.user.id, {
+      shopId: shop_id,
+      itemIds: item_ids,
+      location: parseLocation({ lat, lng }),
+    });
     res.status(200).json(result);
   } catch (err) {
     next(err);

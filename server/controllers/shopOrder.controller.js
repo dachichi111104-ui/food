@@ -49,4 +49,13 @@ const cancelByShop = async (req, res, next) => {
   }
 };
 
-module.exports = { listMyShopOrders, confirmOrder, startPreparing, handToShipper, cancelByShop };
+const markReady = async (req, res, next) => {
+  try {
+    const shopOrder = await shopOrderService.markReady(req.user.id, req.params.id);
+    res.status(200).json({ shopOrder });
+  } catch (err) {
+    next(err);
+  }
+};
+
+module.exports = { listMyShopOrders, confirmOrder, startPreparing, markReady, handToShipper, cancelByShop };

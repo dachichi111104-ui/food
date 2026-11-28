@@ -68,24 +68,25 @@ export const AuthProvider = ({ children }) => {
       }
     };
 
-    // Đánh dấu hoạt động ban đầu
-    updateActivity();
-
     // Lắng nghe các thao tác của người dùng trên ứng dụng
     const events = ["mousedown", "mousemove", "keydown", "scroll", "touchstart", "click"];
-    events.forEach((evt) => window.addEventListener(evt, updateActivity, { passive: true }));
+    let expired = false;
 
     const checkTimeout = () => {
       const lastActivity = localStorage.getItem("lastActivityTime") || localStorage.getItem("loginTime");
       if (lastActivity) {
         const inactiveTime = Date.now() - Number(lastActivity);
         if (inactiveTime >= 20 * 60 * 1000) {
+          expired = true;
           setShowSessionExpiredModal(true);
         }
       }
     };
 
+    // Mở lại trang sau thời gian dài: phải phát hiện hết hạn trước khi ghi hoạt động mới
     checkTimeout();
+    if (!expired) updateActivity();
+    events.forEach((evt) => window.addEventListener(evt, updateActivity, { passive: true }));
     const interval = setInterval(checkTimeout, 5000); // Kiểm tra mỗi 5 giây
 
     const handleExpiredEvent = () => setShowSessionExpiredModal(true);

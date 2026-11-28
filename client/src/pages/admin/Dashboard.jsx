@@ -152,7 +152,7 @@ const AdminDashboard = () => {
           </div>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24 }}>
+        <div className="layout-half">
           {/* Orders by status */}
           <div className="card card-body">
             <h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 16, display: "flex", alignItems: "center", gap: 8 }}>

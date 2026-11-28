@@ -1,7 +1,16 @@
-import { useState, useEffect } from "react";
-import { listAvailableShipments, listMyShipments, claimShipment, confirmPickup, markDelivered } from "../../services/shipment.service";
+import { useState, useEffect, useRef } from "react";
+import {
+  listAvailableShipments, listMyShipments, claimShipment, releaseShipment, confirmPickup, markDelivered, sendShipmentLocation,
+} from "../../services/shipment.service";
 import DashboardLayout from "../../components/DashboardLayout";
-import { Truck, Package, CheckCircle2, MapPin, Store, Clock, Loader2, Navigation, FileText, Phone, Banknote, CreditCard, XCircle } from "lucide-react";
+import DeliveryMap from "../../components/DeliveryMap";
+import usePolling from "../../hooks/usePolling";
+import { haversineKm, directionsUrl } from "../../utils/map";
+import { money, orderTotal, orderCode } from "../../utils/order";
+import {
+  Truck, Package, CheckCircle2, MapPin, Store, Clock, Loader2, Navigation, FileText, Phone,
+  Banknote, CreditCard, XCircle, Map as MapIcon, LocateFixed,
+} from "lucide-react";
 
 const STATUS_CONFIG = {
   UNASSIGNED:        { label: "Chờ nhận",   badge: "badge-warning", Icon: Clock },
@@ -11,52 +20,131 @@ const STATUS_CONFIG = {
   CANCELLED:         { label: "Đã hủy",     badge: "badge-danger",  Icon: XCircle },
 };
 
+const ACTIVE = ["ASSIGNED", "HANDED_TO_SHIPPER"];
+const SEND_INTERVAL_MS = 8000;
+
+/**
+ * Chia sẻ vị trí GPS: gửi vị trí cho mọi đơn đang thực hiện để khách theo dõi trên bản đồ.
+ */
+const useLocationSharing = (onError) => {
+  const [sharing, setSharing] = useState(() => localStorage.getItem("shareLocation") === "1");
+  const [position, setPosition] = useState(null);
+  const lastSentRef = useRef(0);
+
+  useEffect(() => {
+    localStorage.setItem("shareLocation", sharing ? "1" : "0");
+    if (!sharing) {
+      setPosition(null);
+      return;
+    }
+    if (!navigator.geolocation) {
+      onError("Trình duyệt không hỗ trợ định vị");
+      setSharing(false);
+      return;
+    }
+
+    const send = async (coords) => {
+      lastSentRef.current = Date.now();
+      try {
+        const { shipments } = await listMyShipments({ limit: 100 });
+        await Promise.all(
+          shipments.filter((s) => ACTIVE.includes(s.status)).map((s) => sendShipmentLocation(s.shipment_id, coords))
+        );
+      } catch {
+        // lần gửi sau sẽ thử lại
+      }
+    };
+
+    let latest = null;
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        latest = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setPosition(latest);
+        if (Date.now() - lastSentRef.current >= SEND_INTERVAL_MS) send(latest);
+      },
+      (err) => {
+        if (err.code === 1) {
+          onError("Bạn chưa cho phép truy cập vị trí. Hãy bật quyền vị trí rồi thử lại.");
+          setSharing(false);
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 5000 }
+    );
+    // Gửi lại định kỳ cả khi đứng yên (và cho đơn vừa nhận)
+    const timer = setInterval(() => latest && send(latest), 20000);
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+      clearInterval(timer);
+    };
+  }, [sharing]);
+
+  return { sharing, setSharing, position };
+};
+
 const ShipperOrders = () => {
   const [tab, setTab] = useState("available");
   const [shipments, setShipments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [actionLoading, setActionLoading] = useState(null);
+  const [openMapId, setOpenMapId] = useState(null);
+  const { sharing, setSharing, position } = useLocationSharing(setError);
+  const requestRef = useRef(0);
 
-  const fetchData = async () => {
-    setLoading(true); setError("");
+  const fetchData = async ({ silent = false } = {}) => {
+    const requestId = ++requestRef.current;
+    if (!silent) setLoading(true);
     try {
-      setShipments((tab === "available" ? await listAvailableShipments() : await listMyShipments()).shipments);
-    } catch { setError("Không tải được danh sách đơn"); }
-    finally { setLoading(false); }
+      const res = tab === "available" ? await listAvailableShipments({ limit: 50 }) : await listMyShipments({ limit: 50 });
+      if (requestId === requestRef.current) setShipments(res.shipments);
+    } catch {
+      if (!silent) setError("Không tải được danh sách đơn");
+    } finally {
+      if (requestId === requestRef.current) setLoading(false);
+    }
   };
 
-  useEffect(() => { fetchData(); }, [tab]);
+  useEffect(() => {
+    setError("");
+    setShipments([]);
+    fetchData();
+  }, [tab]);
+
+  usePolling(() => fetchData({ silent: true }), 12000);
 
   const handleClaim = async (id) => {
     setActionLoading(id); setError("");
     try { await claimShipment(id); setTab("mine"); }
-    catch (err) { setError(err.response?.data?.message || "Đơn này đã có người nhận"); fetchData(); }
+    catch (err) { setError(err.response?.data?.message || "Đơn này đã có người nhận"); fetchData({ silent: true }); }
     finally { setActionLoading(null); }
   };
 
   const handleAction = async (fn, id) => {
     setActionLoading(id); setError("");
-    try { await fn(id); fetchData(); }
+    try { await fn(id); }
     catch (err) { setError(err.response?.data?.message || "Thao tác thất bại"); }
-    finally { setActionLoading(null); }
+    finally { await fetchData({ silent: true }); setActionLoading(null); }
   };
 
-  // Distance calculation (1.2 km - 3.0 km) & affordable shipping fee (12k base + 3k/km)
-  const calculateDistance = (shipmentId) => {
-    const codeNum = shipmentId ? shipmentId.charCodeAt(shipmentId.length - 1) : 5;
-    const distanceKm = (1.2 + (codeNum % 4) * 0.5).toFixed(1);
-    const estMinutes = Math.round(distanceKm * 4 + 6);
-    const fee = Math.round(12000 + Math.max(0, distanceKm - 2) * 3000);
-    return { distanceKm, estMinutes, fee };
-  };
+  const linkStyle = { padding: "3px 8px", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 };
 
   return (
-    <DashboardLayout title="Đơn giao hàng Shipper" subtitle={!loading ? `${shipments.length} đơn trong danh sách` : ""}>
+    <DashboardLayout
+      title="Đơn giao hàng Shipper"
+      subtitle={!loading ? `${shipments.length} đơn trong danh sách` : ""}
+      actions={
+        <button type="button" className={`btn ${sharing ? "btn-primary" : "btn-outline"} btn-sm`} aria-pressed={sharing}
+          onClick={() => { setError(""); setSharing((v) => !v); }}
+          style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <LocateFixed size={14} /> {sharing ? "Đang chia sẻ vị trí" : "Bật chia sẻ vị trí"}
+        </button>
+      }
+    >
       <div className="tab-bar" style={{ marginBottom: 20 }}>
         <button onClick={() => setTab("available")} className={`tab-btn ${tab === "available" ? "active" : ""}`}
           style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-          <Package size={14} /> Đơn khả dụng gần đây
+          <Package size={14} /> Đơn khả dụng
         </button>
         <button onClick={() => setTab("mine")} className={`tab-btn ${tab === "mine" ? "active" : ""}`}
           style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
@@ -65,7 +153,7 @@ const ShipperOrders = () => {
       </div>
 
       {loading && <div className="spinner-wrap"><div className="spinner" /><span>Đang tải đơn...</span></div>}
-      {error && <div className="alert alert-error">{error}</div>}
+      {error && <div className="alert alert-error" style={{ marginBottom: 14 }}>{error}</div>}
 
       {!loading && shipments.length === 0 && (
         <div className="empty-state card card-body" style={{ padding: 48 }}>
@@ -81,7 +169,7 @@ const ShipperOrders = () => {
           <p className="empty-state-desc">
             {tab === "available"
               ? "Đơn hàng sẵn sàng giao sẽ xuất hiện ở đây."
-              : "Nhận đơn từ tab \"Đơn khả dụng gần đây\" để bắt đầu giao hàng."}
+              : "Nhận đơn từ tab \"Đơn khả dụng\" để bắt đầu giao hàng."}
           </p>
         </div>
       )}
@@ -90,8 +178,14 @@ const ShipperOrders = () => {
         {shipments.map((s) => {
           const cfg = STATUS_CONFIG[s.status] || { label: s.status, badge: "", Icon: Package };
           const StatusIcon = cfg.Icon;
-          const { distanceKm, estMinutes, fee } = calculateDistance(s.shipment_id);
-          const actualFee = s.shop_order?.shipping_fee || fee;
+          const o = s.shop_order;
+          const isCOD = o?.payment_method === "COD";
+          const delivered = s.status === "DELIVERED";
+          const cancelled = s.status === "CANCELLED";
+          const needCollect = isCOD && !delivered && !cancelled;
+          const toShop = position && o?.shop_location ? haversineKm(position, o.shop_location) : null;
+          const shopReady = o?.status === "HANDED_TO_SHIPPER";
+          const mapOpen = openMapId === s.shipment_id;
 
           return (
             <div key={s.shipment_id} className="card card-body" style={{ padding: 20 }}>
@@ -101,194 +195,159 @@ const ShipperOrders = () => {
                     <StatusIcon size={11} /> {cfg.label}
                   </span>
                   <span style={{ fontSize: 12, color: "var(--color-muted)", fontFamily: "monospace" }}>
-                    #{s.shipment_id?.slice(-8).toUpperCase()}
+                    {orderCode(o?.order_id || s.shipment_id)}
                   </span>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <span className="badge badge-gold" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11 }}>
-                    <Navigation size={11} /> {distanceKm} km ({estMinutes} phút)
-                  </span>
-                  {s.shop_order && (
-                    <span className="text-price" style={{ fontSize: 15, fontWeight: 700 }}>
-                      {actualFee.toLocaleString()}đ phí giao
-                    </span>
-                  )}
-                </div>
+                {o && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                    {o.distance_km != null && (
+                      <span className="badge badge-gold" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11 }}>
+                        <Navigation size={11} /> Quán → khách: {o.distance_km} km
+                      </span>
+                    )}
+                    {toShop != null && !cancelled && !delivered && (
+                      <span className="badge badge-primary" style={{ fontSize: 11 }}>Cách quán {toShop.toFixed(1)} km</span>
+                    )}
+                    <span className="text-price" style={{ fontSize: 15, fontWeight: 700 }}>{money(o.shipping_fee)} phí giao</span>
+                  </div>
+                )}
               </div>
 
-              {s.shop_order && (
+              {o && o.ready_at && o.status === "PREPARING" && !cancelled && (
+                <div className="alert alert-success" style={{ fontSize: 13, marginBottom: 12, fontWeight: 700 }}>
+                  🍜 Quán đã làm xong món, hãy đến lấy.
+                </div>
+              )}
+
+              {o && (
                 <div style={{ marginBottom: 14 }}>
                   {/* Shop Info */}
-                  <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 4, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 4, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                     <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <Store size={15} color="var(--color-primary)" /> {s.shop_order.shop_name}
+                      <Store size={15} color="var(--color-primary)" /> {o.shop_name}
                     </span>
-                    <a
-                      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.shop_order.shop_address || "TP. Hồ Chí Minh")}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn btn-outline btn-sm"
-                      style={{ padding: "3px 8px", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 }}
-                    >
+                    <a href={directionsUrl(o.shop_location, o.shop_address)} target="_blank" rel="noopener noreferrer"
+                      className="btn btn-outline btn-sm" style={linkStyle}>
                       <Navigation size={12} /> Dẫn đường tới Quán
                     </a>
                   </div>
                   <div className="text-muted" style={{ fontSize: 13, marginBottom: 10, display: "flex", alignItems: "center", gap: 5 }}>
-                    <MapPin size={13} color="var(--color-primary)" /> Địa chỉ quán: {s.shop_order.shop_address || "TP. Hồ Chí Minh"}
+                    <MapPin size={13} color="var(--color-primary)" style={{ flexShrink: 0 }} /> {o.shop_address || "Chưa cập nhật địa chỉ quán"}
                   </div>
 
                   {/* Customer / Recipient Info & Navigation */}
-                  <div style={{
-                    padding: "12px 14px", background: "var(--color-cream-mid)", borderRadius: "var(--radius-sm)",
-                    border: "1px solid var(--color-border)", marginBottom: 10, fontSize: 13,
-                  }}>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                  <div style={{ padding: "12px 14px", background: "var(--color-cream-mid)", borderRadius: "var(--radius-sm)", border: "1px solid var(--color-border)", marginBottom: 10, fontSize: 13 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6, gap: 10, flexWrap: "wrap" }}>
                       <span style={{ fontWeight: 700, color: "var(--color-ink)", display: "flex", alignItems: "center", gap: 5 }}>
-                        <Phone size={14} color="var(--color-primary)" /> {s.shop_order.recipient_name} ({s.shop_order.recipient_phone})
+                        <Phone size={14} color="var(--color-primary)" /> {o.recipient_name} (
+                        {tab === "mine" ? <a href={`tel:${o.recipient_phone}`}>{o.recipient_phone}</a> : o.recipient_phone})
                       </span>
-                      <a
-                        href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.shop_order.shipping_address || "TP. Hồ Chí Minh")}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn btn-gold btn-sm"
-                        style={{ padding: "3px 8px", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 }}
-                      >
+                      <a href={directionsUrl(o.delivery_location, o.shipping_address)} target="_blank" rel="noopener noreferrer"
+                        className="btn btn-gold btn-sm" style={linkStyle}>
                         <Navigation size={12} /> Dẫn đường tới Khách
                       </a>
                     </div>
-                    <div style={{ color: "var(--color-ink)", fontSize: 13, display: "flex", alignItems: "flex-start", gap: 5 }}>
+                    <div style={{ color: "var(--color-ink)", display: "flex", alignItems: "flex-start", gap: 5 }}>
                       <MapPin size={13} color="var(--color-gold)" style={{ flexShrink: 0, marginTop: 2 }} />
-                      <span><strong>Địa chỉ giao:</strong> {s.shop_order.shipping_address}</span>
+                      <span><strong>Địa chỉ giao:</strong> {o.shipping_address}</span>
                     </div>
                   </div>
+
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => setOpenMapId(mapOpen ? null : s.shipment_id)}
+                    style={{ display: "inline-flex", alignItems: "center", gap: 6, marginBottom: 10, fontSize: 12 }}>
+                    <MapIcon size={13} /> {mapOpen ? "Ẩn bản đồ" : "Xem bản đồ lộ trình"}
+                  </button>
+                  {mapOpen && (
+                    <div style={{ marginBottom: 12 }}>
+                      <DeliveryMap
+                        shop={{ name: o.shop_name, address: o.shop_address, location: o.shop_location }}
+                        destination={{ name: o.recipient_name, address: o.shipping_address, location: o.delivery_location }}
+                        myLocation={position}
+                        height={280}
+                        showDirections={false}
+                      />
+                    </div>
+                  )}
 
                   {/* Payment / COD Collection Status Banner for Shipper */}
-                  <div style={{
-                    padding: "12px 14px",
-                    background: s.shop_order.payment_method === "COD"
-                      ? (s.status === "DELIVERED" ? "rgba(34, 197, 94, 0.08)" : "rgba(239, 68, 68, 0.08)")
-                      : "rgba(34, 197, 94, 0.08)",
-                    borderRadius: "var(--radius-sm)",
-                    border: s.shop_order.payment_method === "COD"
-                      ? (s.status === "DELIVERED" ? "1px solid rgba(34, 197, 94, 0.3)" : "1px solid rgba(239, 68, 68, 0.35)")
-                      : "1px solid rgba(34, 197, 94, 0.3)",
-                    marginBottom: 12,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    flexWrap: "wrap",
-                    gap: 10,
-                  }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                      <div style={{
-                        width: 38, height: 38, borderRadius: "50%",
-                        background: s.shop_order.payment_method === "COD"
-                          ? (s.status === "DELIVERED" ? "rgba(34, 197, 94, 0.15)" : "rgba(239, 68, 68, 0.15)")
-                          : "rgba(34, 197, 94, 0.15)",
-                        display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
-                        color: s.shop_order.payment_method === "COD"
-                          ? (s.status === "DELIVERED" ? "var(--color-success)" : "var(--color-danger)")
-                          : "var(--color-success)",
-                      }}>
-                        {s.shop_order.payment_method === "COD" ? <Banknote size={22} /> : <CreditCard size={22} />}
-                      </div>
-                      <div>
-                        <div style={{
-                          fontWeight: 700,
-                          fontSize: 13.5,
-                          color: s.shop_order.payment_method === "COD"
-                            ? (s.status === "DELIVERED" ? "var(--color-success)" : "var(--color-danger)")
-                            : "var(--color-success)",
-                        }}>
-                          {s.shop_order.payment_method === "COD"
-                            ? (s.status === "DELIVERED"
-                                ? "✓ ĐÃ THU TIỀN COD THÀNH CÔNG"
-                                : "⚠️ CHƯA THANH TOÁN (THU TIỀN MẶT COD)")
-                            : "✓ ĐÃ THANH TOÁN TRỰC TUYẾN (VNPAY)"
-                          }
+                  {!cancelled && (
+                    <div style={{
+                      padding: "12px 14px", marginBottom: 12, borderRadius: "var(--radius-sm)",
+                      background: needCollect ? "rgba(239, 68, 68, 0.08)" : "rgba(34, 197, 94, 0.08)",
+                      border: `1px solid ${needCollect ? "rgba(239, 68, 68, 0.35)" : "rgba(34, 197, 94, 0.3)"}`,
+                      display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10,
+                    }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, color: needCollect ? "var(--color-danger)" : "var(--color-success)" }}>
+                        {isCOD ? <Banknote size={22} /> : <CreditCard size={22} />}
+                        <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                          {isCOD
+                            ? delivered ? "✓ ĐÃ THU TIỀN COD" : "⚠️ THU TIỀN MẶT KHI GIAO (COD)"
+                            : "✓ ĐÃ THANH TOÁN VNPAY - KHÔNG THU TIỀN"}
                         </div>
-                        <div style={{ fontSize: 12, color: "var(--color-muted)", marginTop: 2 }}>
-                          {s.shop_order.payment_method === "COD"
-                            ? (s.status === "DELIVERED"
-                                ? "Đơn COD đã hoàn tất bàn giao & thu tiền thành công"
-                                : "Tài xế giao hàng tới và thu tiền mặt trực tiếp từ khách")
-                            : "Khách đã thanh toán qua VNPay, Shipper không thu tiền món ăn của khách"
-                          }
+                      </div>
+                      <div style={{ textAlign: "right", marginLeft: "auto" }}>
+                        <div style={{ fontSize: 11, color: "var(--color-muted)" }}>{needCollect ? "Cần thu của khách:" : "Giá trị đơn:"}</div>
+                        <div style={{ fontSize: 18, fontWeight: 800, color: needCollect ? "var(--color-danger)" : "var(--color-success)" }}>
+                          {money(needCollect ? o.amount_to_collect : orderTotal(o))}
                         </div>
                       </div>
                     </div>
-
-                    <div style={{ textAlign: "right", marginLeft: "auto" }}>
-                      <div style={{ fontSize: 11, color: "var(--color-muted)" }}>
-                        {s.shop_order.payment_method === "COD" ? "Tiền mặt Shipper cần thu:" : "Khách đã trả VNPay:"}
-                      </div>
-                      <div style={{
-                        fontSize: 18,
-                        fontWeight: 800,
-                        color: s.shop_order.payment_method === "COD" ? "var(--color-danger)" : "var(--color-success)",
-                      }}>
-                        {s.shop_order.payment_method === "COD"
-                          ? `${(s.shop_order.amount_to_collect || (s.shop_order.subtotal_amount + s.shop_order.shipping_fee - (s.shop_order.discount_amount || 0))).toLocaleString()}đ`
-                          : "0đ (Đã TT)"
-                        }
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Shipping Fee Formula */}
-                  <div style={{
-                    padding: "8px 12px", background: "rgba(34, 197, 94, 0.08)", borderRadius: "var(--radius-sm)",
-                    border: "1px solid rgba(34, 197, 94, 0.2)", marginBottom: 12, fontSize: 12, color: "var(--color-ink)",
-                  }}>
-                    <div style={{ fontWeight: 700, color: "var(--color-success)", marginBottom: 2, display: "flex", alignItems: "center", gap: 4 }}>
-                      <CheckCircle2 size={13} /> Công thức phí ship: 12.000đ (2km đầu) + 3.000đ/km tiếp theo
-                    </div>
-                    <div>
-                      Khoảng cách thực tế: <strong>{distanceKm} km</strong> → Phí thu tài xế: <strong style={{ color: "var(--color-primary)" }}>{actualFee.toLocaleString()}đ</strong>
-                    </div>
-                  </div>
+                  )}
 
                   {/* Delivery Note for Shipper */}
-                  <div style={{
-                    padding: "10px 14px", background: "var(--color-cream-pale)", borderRadius: "var(--radius-sm)",
-                    border: "1px solid var(--color-border)", marginBottom: 12, fontSize: 13,
-                  }}>
-                    <div style={{ fontWeight: 700, fontSize: 12, color: "var(--color-warning)", marginBottom: 3, display: "flex", alignItems: "center", gap: 5 }}>
-                      <FileText size={13} /> Ghi chú từ Khách hàng:
+                  {o.delivery_note && (
+                    <div style={{ padding: "10px 14px", background: "var(--color-cream-pale)", borderRadius: "var(--radius-sm)", border: "1px solid var(--color-border)", marginBottom: 12, fontSize: 13 }}>
+                      <div style={{ fontWeight: 700, fontSize: 12, color: "var(--color-warning)", marginBottom: 3, display: "flex", alignItems: "center", gap: 5 }}>
+                        <FileText size={13} /> Ghi chú từ Khách hàng:
+                      </div>
+                      <div>{o.delivery_note}</div>
                     </div>
-                    <div>{s.shop_order.delivery_note || "Giao tận nơi, gọi trước khi tới 5 phút."}</div>
-                  </div>
+                  )}
 
                   <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                    {s.shop_order.items?.map((item) => (
+                    {o.items?.map((item) => (
                       <p key={item._id} style={{ margin: 0, fontSize: 13, color: "var(--color-ink)" }}>
                         • {item.product_name_snapshot} ×{item.quantity} ({item.variant_name_snapshot})
+                        {item.note && <span style={{ color: "var(--color-warning)", fontWeight: 600 }}> — {item.note}</span>}
                       </p>
                     ))}
                   </div>
                 </div>
               )}
 
-              <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+              <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap", alignItems: "center" }}>
                 {tab === "available" && (
                   <button onClick={() => handleClaim(s.shipment_id)}
                     disabled={actionLoading === s.shipment_id} className="btn btn-primary btn-sm"
                     style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                     {actionLoading === s.shipment_id
                       ? <><Loader2 size={13} className="spin" />Đang nhận...</>
-                      : <><Package size={13} />Nhận đơn này ({distanceKm}km)</>
+                      : <><Package size={13} />Nhận đơn này</>
                     }
                   </button>
                 )}
                 {tab === "mine" && s.status === "ASSIGNED" && (
-                  <button onClick={() => handleAction(confirmPickup, s.shipment_id)}
-                    disabled={actionLoading === s.shipment_id} className="btn btn-primary btn-sm"
-                    style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                    {actionLoading === s.shipment_id
-                      ? <><Loader2 size={13} className="spin" />Xử lý...</>
-                      : <><Truck size={13} />Đã lấy hàng tại quán</>
-                    }
-                  </button>
+                  <>
+                    <button onClick={() => handleAction(confirmPickup, s.shipment_id)}
+                      disabled={!shopReady || actionLoading === s.shipment_id} className="btn btn-primary btn-sm"
+                      style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      {actionLoading === s.shipment_id
+                        ? <><Loader2 size={13} className="spin" />Xử lý...</>
+                        : <><Truck size={13} />Đã lấy hàng tại quán</>
+                      }
+                    </button>
+                    {!shopReady && (
+                      <>
+                        <button onClick={() => handleAction(releaseShipment, s.shipment_id)}
+                          disabled={actionLoading === s.shipment_id} className="btn btn-ghost btn-sm" style={{ color: "var(--color-danger)" }}>
+                          Trả đơn
+                        </button>
+                        <span className="text-muted" style={{ fontSize: 12.5 }}>
+                          {o?.ready_at ? "Món đã xong, đến quán để nhận" : "Chờ quán làm món và bàn giao"}
+                        </span>
+                      </>
+                    )}
+                  </>
                 )}
                 {tab === "mine" && s.status === "HANDED_TO_SHIPPER" && (
                   <button onClick={() => handleAction(markDelivered, s.shipment_id)}
@@ -300,25 +359,14 @@ const ShipperOrders = () => {
                     }
                   </button>
                 )}
-                {tab === "mine" && s.status === "DELIVERED" && (
+                {tab === "mine" && delivered && (
                   <span className="badge badge-success" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
                     <CheckCircle2 size={12} /> Hoàn tất giao hàng
                   </span>
                 )}
-                {tab === "mine" && s.status === "CANCELLED" && (
-                  <div style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                    padding: "6px 12px",
-                    background: "rgba(239, 68, 68, 0.1)",
-                    border: "1px solid rgba(239, 68, 68, 0.25)",
-                    borderRadius: "var(--radius-sm)",
-                    color: "var(--color-danger)",
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                  }}>
-                    <XCircle size={14} /> Quán đã hủy đơn: {s.shop_order?.cancel_reason || "Hết nguyên liệu / Quán bận"} (Bạn không cần tới quán)
+                {tab === "mine" && cancelled && (
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px", background: "rgba(239, 68, 68, 0.1)", border: "1px solid rgba(239, 68, 68, 0.25)", borderRadius: "var(--radius-sm)", color: "var(--color-danger)", fontSize: 12.5, fontWeight: 600 }}>
+                    <XCircle size={14} /> Đơn đã hủy: {o?.cancel_reason || "Không rõ lý do"} (Bạn không cần tới quán)
                   </div>
                 )}
               </div>

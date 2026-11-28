@@ -1,50 +1,62 @@
 import { useState, useEffect } from "react";
 import { listAllOrders } from "../../services/admin.service";
 import DashboardLayout from "../../components/DashboardLayout";
-import { LayoutDashboard, Clock, CheckCircle2, XCircle, Package } from "lucide-react";
-
-const STATUS_CONFIG = {
-  PENDING_PAYMENT: { label: "Chờ thanh toán VNPay", badge: "badge-warning", Icon: Clock },
-  UNPAID_COD:      { label: "Chưa thanh toán (COD)", badge: "badge-warning", Icon: Clock },
-  PAID:            { label: "Đã thanh toán",         badge: "badge-success", Icon: CheckCircle2 },
-  CANCELLED:       { label: "Đã hủy",                 badge: "badge-danger",  Icon: XCircle },
-  COMPLETED:       { label: "Hoàn tất",                badge: "badge-success", Icon: CheckCircle2 },
-};
-
-const getStatusConfig = (o) => {
-  if (o.status === "UNPAID_COD" || (o.payment_method === "COD" && o.status !== "CANCELLED" && o.status !== "COMPLETED")) {
-    return { label: "Chưa thanh toán (COD)", badge: "badge-warning", Icon: Clock };
-  }
-  return STATUS_CONFIG[o.status] || { label: o.status, badge: "", Icon: Package };
-};
+import RefundActions from "../../components/RefundActions";
+import { statusOf, orderCode, money, isPaid } from "../../utils/order";
+import { LayoutDashboard } from "lucide-react";
 
 const FILTER_TABS = [
   { value: "",                label: "Tất cả" },
-  { value: "UNPAID_COD",      label: "Chưa thanh toán COD" },
+  { value: "UNPAID_COD",      label: "COD đang giao" },
   { value: "PENDING_PAYMENT", label: "Chờ TT VNPay" },
   { value: "PAID",            label: "Đã thanh toán" },
+  { value: "COMPLETED",       label: "Hoàn tất" },
   { value: "CANCELLED",       label: "Đã hủy" },
+  { value: "REFUND",          label: "Chờ hoàn tiền" },
 ];
+
+const PAGE_SIZE = 20;
 
 const OrdersMonitor = () => {
   const [orders, setOrders] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [limit, setLimit] = useState(PAGE_SIZE);
   const [filterStatus, setFilterStatus] = useState("");
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const fetchOrders = () =>
+    listAllOrders({ limit, ...(filterStatus ? { status: filterStatus } : {}) })
+      .then((data) => {
+        setOrders(data.orders);
+        setTotal(data.total);
+      })
+      .catch(() => setError("Không tải được danh sách đơn hàng"))
+      .finally(() => setLoading(false));
 
   useEffect(() => {
+    setError("");
+    fetchOrders();
+  }, [filterStatus, limit]);
+
+  const changeFilter = (value) => {
+    if (value === filterStatus) return;
     setLoading(true);
-    listAllOrders(filterStatus ? { status: filterStatus } : {}).then((data) => setOrders(data.orders)).finally(() => setLoading(false));
-  }, [filterStatus]);
+    setOrders([]);
+    setLimit(PAGE_SIZE);
+    setFilterStatus(value);
+  };
 
   return (
-    <DashboardLayout title="Giám sát đơn hàng" subtitle={!loading ? `${orders.length} đơn hàng` : ""}>
-      <div className="tab-bar" style={{ marginBottom: 20 }}>
+    <DashboardLayout title="Giám sát đơn hàng" subtitle={!loading ? `${total} đơn hàng` : ""}>
+      <div className="tab-bar" style={{ marginBottom: 20, overflowX: "auto", maxWidth: "100%" }}>
         {FILTER_TABS.map((tab) => (
-          <button key={tab.value} onClick={() => setFilterStatus(tab.value)}
+          <button key={tab.value} onClick={() => changeFilter(tab.value)}
             className={`tab-btn ${filterStatus === tab.value ? "active" : ""}`}>{tab.label}</button>
         ))}
       </div>
 
+      {error && <div className="alert alert-error" style={{ marginBottom: 14 }}>{error}</div>}
       {loading && <div className="spinner-wrap"><div className="spinner" /><span>Đang tải...</span></div>}
 
       {!loading && orders.length === 0 && (
@@ -55,35 +67,52 @@ const OrdersMonitor = () => {
       )}
 
       {!loading && orders.length > 0 && (
-        <div className="card" style={{ overflow: "hidden" }}>
+        <div className="card table-scroll">
           <table className="simple-table">
             <thead>
-              <tr><th>Mã đơn</th><th>Phương thức</th><th>Trạng thái</th><th>Tổng tiền</th><th>Ngày tạo</th></tr>
+              <tr><th>Mã đơn</th><th>Quán / Khách</th><th>Thanh toán</th><th>Trạng thái</th><th>Tổng tiền</th><th>Ngày tạo</th><th>Hoàn tiền</th></tr>
             </thead>
             <tbody>
               {orders.map((o) => {
-                const cfg = getStatusConfig(o);
-                const StatusIcon = cfg.Icon;
+                const status = o.shop_order?.status || o.status;
+                const cfg = statusOf(status);
                 return (
                   <tr key={o._id}>
-                    <td><span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 13 }}>#{o._id.slice(-8).toUpperCase()}</span></td>
+                    <td><span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 13 }}>{orderCode(o._id)}</span></td>
+                    <td>
+                      <div style={{ fontWeight: 700, fontSize: 13 }}>{o.shop_name || "—"}</div>
+                      <div className="text-muted" style={{ fontSize: 12 }}>{o.recipient_name || o.buyer_name}</div>
+                    </td>
                     <td>
                       <span className={`badge ${o.payment_method === "COD" ? "badge-gold" : "badge-outline"}`} style={{ fontSize: 11 }}>
                         {o.payment_method === "COD" ? "COD" : "VNPAY"}
                       </span>
+                      <div className="text-muted" style={{ fontSize: 11, marginTop: 3 }}>
+                        {isPaid(o) ? "Đã trả" : o.payment_status === "REFUNDED" ? "Đã hoàn" : "Chưa trả"}
+                      </div>
                     </td>
-                    <td>
-                      <span className={`badge ${cfg.badge}`} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                        <StatusIcon size={11} /> {cfg.label}
-                      </span>
-                    </td>
-                    <td><span className="text-price" style={{ fontSize: 14 }}>{o.total_amount.toLocaleString()}đ</span></td>
+                    <td><span className={`badge ${cfg.badge}`}>{cfg.label}</span></td>
+                    <td><span className="text-price" style={{ fontSize: 14 }}>{money(o.total_amount)}</span></td>
                     <td className="text-muted" style={{ fontSize: 13 }}>{new Date(o.createdAt).toLocaleDateString("vi-VN")}</td>
+                    <td>
+                      {o.shop_order && (
+                        <RefundActions shopOrderId={o.shop_order.id} status={o.shop_order.status}
+                          onDone={fetchOrders} onError={setError} />
+                      )}
+                    </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {!loading && orders.length < total && (
+        <div style={{ textAlign: "center", marginTop: 16 }}>
+          <button className="btn btn-outline" onClick={() => setLimit((n) => n + PAGE_SIZE)}>
+            Xem thêm ({total - orders.length})
+          </button>
         </div>
       )}
     </DashboardLayout>

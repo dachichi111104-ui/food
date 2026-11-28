@@ -1299,3 +1299,149 @@ input, select, textarea { font-family: var(--font-body); font-size: 15px; }
   border-radius: 4px;
   padding: 2px 7px;
 }
+
+/* Header trên điện thoại */
+@media (max-width: 768px) {
+  .nav-logout-btn,
+  .header-divider { display: none !important; }
+  .hamburger-btn { flex-shrink: 0; }
+}
+@media (max-width: 360px) {
+  .nav-user-info { display: none; }
+}
+
+/* ============================================================
+   PAGE LAYOUTS (2 cột trên máy tính, 1 cột trên điện thoại)
+   ============================================================ */
+.layout-cart,
+.layout-checkout,
+.layout-product,
+.layout-profile,
+.layout-support,
+.layout-half {
+  display: grid;
+  gap: 28px;
+  align-items: start;
+}
+.layout-cart     { grid-template-columns: minmax(0, 1fr) 340px; }
+.layout-checkout { grid-template-columns: minmax(0, 1fr) 360px; }
+.layout-product  { grid-template-columns: 1fr 1fr; gap: 48px; }
+.layout-profile  { grid-template-columns: 250px minmax(0, 1fr); gap: 24px; }
+.layout-support  { grid-template-columns: 220px minmax(0, 1fr); gap: 32px; }
+.layout-half     { grid-template-columns: 1fr 1fr; gap: 24px; }
+.sticky-side     { position: sticky; top: 80px; }
+
+.auth-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 100vh;
+}
+
+.form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+@media (max-width: 900px) {
+  .layout-cart,
+  .layout-checkout,
+  .layout-product,
+  .layout-profile,
+  .layout-support,
+  .layout-half { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .sticky-side { position: static; }
+  .auth-split { grid-template-columns: 1fr; }
+  .auth-split > .panel-hero { display: none !important; }
+  .auth-split > div { padding-left: 20px !important; padding-right: 20px !important; }
+}
+@media (max-width: 520px) {
+  .form-row { grid-template-columns: 1fr; }
+  .logout-modal { padding: 24px 18px 20px; }
+}
+
+/* Hộp thoại dài luôn cuộn được trên màn hình thấp */
+.logout-modal { max-height: calc(100vh - 32px); overflow-y: auto; }
+
+/* Bảng rộng cuộn ngang thay vì vỡ giao diện */
+.table-scroll { overflow-x: auto; }
+.table-scroll .simple-table { min-width: 640px; }
+
+/* ============================================================
+   CART (mỗi đơn 1 quán)
+   ============================================================ */
+.cart-shop { border: 2px solid transparent; transition: border-color 0.15s ease, opacity 0.15s ease; }
+.cart-shop.is-selected { border-color: var(--color-primary); }
+.cart-row { display: flex; gap: 14px; align-items: center; }
+.cart-row-actions { display: flex; align-items: center; gap: 14px; flex-shrink: 0; }
+.check-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.check-btn:disabled { cursor: not-allowed; opacity: 0.35; }
+@media (max-width: 560px) {
+  .cart-row { flex-wrap: wrap; }
+  .cart-row-actions { width: 100%; justify-content: flex-end; }
+}
+
+/* ============================================================
+   MAP
+   ============================================================ */
+.map-box {
+  position: relative;
+  width: 100%;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  background: #e5e3df;
+  isolation: isolate; /* giữ các lớp của Leaflet không đè lên header / hộp thoại */
+}
+.map-canvas { width: 100%; height: 100%; }
+.map-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 16px;
+  font-size: 13px;
+  color: var(--color-muted);
+  z-index: 500;
+}
+.map-pin {
+  width: 34px;
+  height: 34px;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  border: 2px solid #fff;
+  box-shadow: 0 3px 8px rgba(0,0,0,0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.map-pin span { transform: rotate(45deg); font-size: 16px; line-height: 1; }
+.map-pin-shop     { background: #7A1F2B; }
+.map-pin-customer { background: #2B6CB0; }
+.map-pin-shipper  { background: #2F855A; }
+.map-pin-me       { background: #D69E2E; }
+.map-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; font-size: 12.5px; color: var(--color-muted); }
+
+/* ============================================================
+   FLOATING CHAT PANELS
+   ============================================================ */
+@media (max-width: 560px) {
+  .chat-panel {
+    position: fixed !important;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto !important;
+    height: min(560px, calc(100vh - 80px)) !important;
+    z-index: 1600;
+  }
+}

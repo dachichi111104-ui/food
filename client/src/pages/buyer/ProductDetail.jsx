@@ -1,12 +1,10 @@
 import { useState, useEffect } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
-import { useCart } from "../../context/CartContext";
 import { getProductDetail } from "../../services/product.service";
-import { addToCart } from "../../services/cart.service";
 import { listReviewsByProduct } from "../../services/review.service";
 import ProductCustomizationModal from "../../components/ProductCustomizationModal";
-import { Star, ShoppingCart, ArrowLeft, Store, Utensils, Package, CheckCircle2, XCircle, Loader2 } from "lucide-react";
+import { Star, ShoppingCart, ArrowLeft, Store, Utensils, CheckCircle2, XCircle } from "lucide-react";
 
 const StarRating = ({ rating }) => (
   <div style={{ display: "flex", gap: 2 }}>
@@ -25,15 +23,12 @@ const ProductDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { refreshCartCount } = useCart();
   const [data, setData] = useState(null);
   const [reviewData, setReviewData] = useState(null);
   const [selectedVariant, setSelectedVariant] = useState(null);
   const [quantity, setQuantity] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
-  const [addingToCart, setAddingToCart] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [imgError, setImgError] = useState(false);
 
@@ -62,7 +57,7 @@ const ProductDetail = () => {
 
   if (loading) return (
     <div className="container" style={{ padding: "40px 32px" }}>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 40 }}>
+      <div className="layout-product">
         <div className="skeleton" style={{ height: 320, borderRadius: "var(--radius-lg)" }} />
         <div>
           <div className="skeleton skeleton-text-lg" style={{ width: "80%", marginBottom: 12 }} />
@@ -103,7 +98,7 @@ const ProductDetail = () => {
         </div>
 
         {/* 2-col grid */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 48, alignItems: "start" }}>
+        <div className="layout-product">
 
           {/* ── LEFT: Image ── */}
           <div>
@@ -195,7 +190,7 @@ const ProductDetail = () => {
                   {data.variants.map((v) => (
                     <button
                       key={v._id}
-                      onClick={() => v.available > 0 && setSelectedVariant(v._id)}
+                      onClick={() => { setSelectedVariant(v._id); setQuantity((q) => Math.max(1, Math.min(q, v.available))); }}
                       disabled={v.available <= 0}
                       style={{
                         padding: "8px 16px", borderRadius: "var(--radius-sm)",
@@ -235,18 +230,13 @@ const ProductDetail = () => {
               <div className="qty-control">
                 <button className="qty-btn" onClick={() => quantity > 1 && setQuantity(q => q - 1)} disabled={quantity <= 1}>−</button>
                 <span className="qty-num">{quantity}</span>
-                <button className="qty-btn" onClick={() => setQuantity(q => q + 1)}>+</button>
+                <button className="qty-btn" onClick={() => setQuantity(q => q + 1)} disabled={quantity >= (variant?.available || 1)}>+</button>
               </div>
               {variant?.available > 0 && (
                 <span className="text-muted text-sm">Tổng: {(variant.price * quantity).toLocaleString()}đ</span>
               )}
             </div>
 
-            {message && (
-              <div className="alert alert-success" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <CheckCircle2 size={16} /> {message}
-              </div>
-            )}
             {error && <div className="alert alert-error">{error}</div>}
 
             <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
@@ -281,6 +271,8 @@ const ProductDetail = () => {
                   variants: data.variants,
                 }}
                 shop={data.shop}
+                initialVariantId={selectedVariant}
+                initialQuantity={quantity}
               />
             )}
 
@@ -340,13 +332,6 @@ const ProductDetail = () => {
         </div>
       </div>
 
-      <style>{`
-        @keyframes spin { to { transform: rotate(360deg); } }
-        .spin-icon { animation: spin 0.8s linear infinite; }
-        @media (max-width: 768px) {
-          .product-main-grid { grid-template-columns: 1fr !important; }
-        }
-      `}</style>
     </div>
   );
 };

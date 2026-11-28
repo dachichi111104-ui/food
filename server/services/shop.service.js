@@ -1,5 +1,12 @@
-const { Shop, Product, ShopOrder } = require("../models");
+const { Shop, Product, ProductVariant, ShopOrder } = require("../models");
 const ApiError = require("../utils/ApiError");
+const { parseLocation } = require("../utils/geo");
+
+/** Toạ độ gửi lên (nếu có) -> trường latitude/longitude của quán */
+const locationFields = (data) => {
+  const location = parseLocation({ lat: data.latitude, lng: data.longitude });
+  return location ? { latitude: location.lat, longitude: location.lng } : {};
+};
 
 const createShop = async (userId, data) => {
   const shop = await Shop.create({
@@ -12,6 +19,7 @@ const createShop = async (userId, data) => {
     ward: data.ward,
     street: data.street,
     house_number: data.house_number,
+    ...locationFields(data),
     logo_url: data.logo_url,
     cover_url: data.cover_url,
     status: "pending", // Quán mới tạo luôn ở trạng thái chờ Admin duyệt
@@ -53,6 +61,7 @@ const updateMyShop = async (userId, data, shopId = null) => {
   if (data.ward !== undefined) shop.ward = data.ward;
   if (data.street !== undefined) shop.street = data.street;
   if (data.house_number !== undefined) shop.house_number = data.house_number;
+  shop.set(locationFields(data));
   if (data.logo_url) shop.logo_url = data.logo_url;
   if (data.cover_url) shop.cover_url = data.cover_url;
 
@@ -91,18 +100,26 @@ const listPublicShops = async ({ search, city, category_id, page = 1, limit = 20
 
   const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+  const conditions = [];
   if (city) {
     const cleanCity = city.replace("TP.", "").replace(".", "").trim();
     const cityRegex = new RegExp(escapeRegex(cleanCity), "i");
-    filter.$or = [{ city: { $regex: cityRegex } }, { address: { $regex: cityRegex } }];
-  } else if (search && search.trim()) {
-    const searchRegex = new RegExp(escapeRegex(search.trim()), "i");
-    filter.$or = [
-      { name: { $regex: searchRegex } },
-      { address: { $regex: searchRegex } },
-      { city: { $regex: searchRegex } },
-    ];
+    conditions.push({ $or: [{ city: { $regex: cityRegex } }, { address: { $regex: cityRegex } }] });
   }
+  if (search && search.trim()) {
+    const searchRegex = new RegExp(escapeRegex(search.trim()), "i");
+    // Tìm theo tên quán, địa chỉ HOẶC tên món ăn
+    const dishShopIds = await Product.distinct("shop_id", { name: { $regex: searchRegex }, is_active: true });
+    conditions.push({
+      $or: [
+        { name: { $regex: searchRegex } },
+        { address: { $regex: searchRegex } },
+        { city: { $regex: searchRegex } },
+        { _id: { $in: dishShopIds } },
+      ],
+    });
+  }
+  if (conditions.length) filter.$and = conditions;
 
   if (category_id) {
     const products = await Product.find(
@@ -131,10 +148,28 @@ const listPublicShops = async ({ search, city, category_id, page = 1, limit = 20
   const orderCountMap = {};
   orderCounts.forEach((r) => { orderCountMap[r._id.toString()] = r.count; });
 
-  const shopsWithCount = shops.map((s) => ({
-    ...s,
-    order_count: orderCountMap[s._id.toString()] || 0,
-  }));
+  // Giá món trung bình / thấp nhất của từng quán (cho bộ lọc khoảng giá)
+  const products = await Product.find({ shop_id: { $in: shopIds }, is_active: true }, { shop_id: 1 }).lean();
+  const shopOfProduct = new Map(products.map((p) => [String(p._id), String(p.shop_id)]));
+  const variants = await ProductVariant.find(
+    { product_id: { $in: products.map((p) => p._id) }, is_active: true },
+    { product_id: 1, price: 1 }
+  ).lean();
+  const prices = {};
+  variants.forEach((v) => {
+    const key = shopOfProduct.get(String(v.product_id));
+    (prices[key] ||= []).push(v.price);
+  });
+
+  const shopsWithCount = shops.map((s) => {
+    const list = prices[String(s._id)] || [];
+    return {
+      ...s,
+      order_count: orderCountMap[s._id.toString()] || 0,
+      min_price: list.length ? Math.min(...list) : 0,
+      avg_price: list.length ? Math.round(list.reduce((a, b) => a + b, 0) / list.length) : 0,
+    };
+  });
 
   return { shops: shopsWithCount, total, page: Number(page), limit: Number(limit) };
 };

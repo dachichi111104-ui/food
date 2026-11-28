@@ -5,6 +5,7 @@ const createReportRules = [
   body("reason").trim().notEmpty().withMessage("Reason is required"),
   body("shop_order_id").optional().isString(),
   body("description").optional().trim(),
+  body("target_type").optional().isIn(["shop", "shipper"]).withMessage("Đối tượng khiếu nại không hợp lệ"),
   validate,
 ];
 

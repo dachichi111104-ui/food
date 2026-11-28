@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import { CheckCircle2, XCircle, Loader2, Utensils } from "lucide-react";
 import { verifyEmail } from "../../services/auth.service";
@@ -10,8 +10,13 @@ const VerifyEmail = () => {
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState("pending"); // 'pending' | 'success' | 'error'
   const [message, setMessage] = useState("");
+  const requestedRef = useRef("");
 
   useEffect(() => {
+    // Mã xác thực chỉ dùng được 1 lần -> không gửi lại cùng một mã
+    if (token && requestedRef.current === token) return;
+    requestedRef.current = token;
+
     if (!token) {
       setLoading(false);
       setStatus("error");

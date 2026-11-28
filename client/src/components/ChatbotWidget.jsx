@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 
 import { useAuth } from "../context/AuthContext";
 
-const BUYER_ACTIONS = ["Quán ngon gần tôi", "Đơn hàng của tôi", "Khuyến mãi hôm nay", "Đặt món như thế nào?"];
+const BUYER_ACTIONS = ["Quán ngon gần tôi", "Đơn hàng của tôi", "Khuyến mãi hôm nay", "Đặt món như thế nào?", "Đặt nhiều quán được không?"];
 const SELLER_ACTIONS = ["Doanh thu Shop", "Đơn hàng cần xử lý", "Thực đơn hiện tại"];
 const SHIPPER_ACTIONS = ["Đơn khả dụng", "Đơn của tôi", "Tính phí ship"];
 const ADMIN_ACTIONS = ["Quán chờ duyệt", "Tổng đơn hệ thống"];
@@ -18,18 +18,33 @@ const ChatbotWidget = () => {
 
   const quickActions = role === "seller" ? SELLER_ACTIONS : role === "shipper" ? SHIPPER_ACTIONS : role === "admin" ? ADMIN_ACTIONS : BUYER_ACTIONS;
 
-  const [messages, setMessages] = useState([
-    {
-      sender: "bot",
-      text: role === "seller"
-        ? "Xin chào Chủ quán! Tôi là trợ lý AI dành cho Chủ quán FoodGo ✦. Tôi có thể hỗ trợ bạn kiểm tra báo cáo doanh thu, đơn hàng cần làm và thực đơn!"
-        : role === "shipper"
-        ? "Xin chào Tài xế! Tôi là trợ lý AI dành cho Shipper ✦. Tôi giúp bạn xem đơn khả dụng gần đây, tính phí ship và chỉ đường!"
-        : role === "admin"
-        ? "Xin chào Quản trị viên! Tôi là trợ lý AI Antigravity Admin ✦. Tôi có thể báo cáo số liệu shop chờ duyệt và tổng đơn hệ thống!"
-        : "Xin chào! Tôi là trợ lý FoodGo ✦. Tôi có thể giúp bạn gợi ý món ăn, tìm quán ngon, kiểm tra đơn hàng hoặc áp mã giảm giá!",
-    },
-  ]);
+  const greeting = {
+    sender: "bot",
+    text: role === "seller"
+      ? "Xin chào Chủ quán! Tôi là trợ lý FoodGo dành cho Chủ quán ✦. Tôi có thể hỗ trợ bạn xem doanh thu, đơn hàng cần làm và thực đơn!"
+      : role === "shipper"
+      ? "Xin chào Tài xế! Tôi là trợ lý FoodGo dành cho Shipper ✦. Tôi giúp bạn xem đơn khả dụng, cách tính phí ship và chỉ đường!"
+      : role === "admin"
+      ? "Xin chào Quản trị viên! Tôi là trợ lý FoodGo Admin ✦. Tôi có thể báo cáo số quán chờ duyệt và tổng đơn hệ thống!"
+      : "Xin chào! Tôi là trợ lý FoodGo ✦. Tôi có thể giúp bạn gợi ý món ăn, tìm quán ngon, kiểm tra đơn hàng hoặc xem mã giảm giá!",
+  };
+  const [messages, setMessages] = useState([greeting]);
+
+  // Đăng nhập / đăng xuất: bắt đầu lại hội thoại đúng vai trò
+  useEffect(() => {
+    setMessages([greeting]);
+  }, [user?.id]);
+
+  useEffect(() => {
+    const closeChat = (e) => e.detail !== "bot" && setOpen(false);
+    window.addEventListener("foodgo:chat-opened", closeChat);
+    return () => window.removeEventListener("foodgo:chat-opened", closeChat);
+  }, []);
+
+  useEffect(() => {
+    if (open) window.dispatchEvent(new CustomEvent("foodgo:chat-opened", { detail: "bot" }));
+  }, [open]);
+
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef(null);
@@ -69,7 +84,7 @@ const ChatbotWidget = () => {
     if (action === "login") navigate("/login");
     else if (action === "view_orders") navigate("/orders");
     else if (action === "browse_shops") navigate("/");
-    else if (action === "use_voucher") navigate("/checkout");
+    else if (action === "use_voucher") navigate(user ? "/cart" : "/login");
     else if (action === "create_shop") navigate("/seller/shop");
     else if (action === "view_dashboard") navigate("/seller/dashboard");
     else if (action === "view_shop_orders") navigate("/seller/orders");
@@ -80,7 +95,7 @@ const ChatbotWidget = () => {
   };
 
   return (
-    <div style={{ position: "fixed", bottom: 24, right: 24, zIndex: 1500 }}>
+    <div style={{ position: "fixed", bottom: 24, right: 24, zIndex: open ? 1550 : 1500 }}>
       {/* Floating Toggle Button */}
       {!open && (
         <button
@@ -102,6 +117,7 @@ const ChatbotWidget = () => {
           onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.08)")}
           onMouseLeave={(e) => (e.currentTarget.style.transform = "scale(1)")}
           title="Trợ lý tư vấn FoodGo"
+          aria-label="Mở trợ lý FoodGo"
         >
           <Sparkles size={24} color="var(--color-gold)" />
         </button>
@@ -110,9 +126,10 @@ const ChatbotWidget = () => {
       {/* Floating Chat Panel */}
       {open && (
         <div
+          className="chat-panel"
           style={{
             width: "clamp(320px, 90vw, 380px)",
-            height: 520,
+            height: "min(520px, calc(100vh - 100px))",
             background: "var(--color-white)",
             borderRadius: 20,
             boxShadow: "0 12px 40px rgba(0,0,0,0.18)",

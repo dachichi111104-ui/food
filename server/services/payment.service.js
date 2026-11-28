@@ -88,18 +88,50 @@ const handleReturn = async (query) => {
     throw new ApiError(404, "Order not found");
   }
 
+  // Số tiền VNPay báo về phải khớp số tiền của giao dịch
+  if (responseCode === "00" && Number(query.vnp_Amount) !== Math.round(transaction.amount * 100)) {
+    transaction.status = "FAILED";
+    transaction.raw_response = query;
+    await transaction.save();
+    return { status: "FAILED", order_id: order._id };
+  }
+
+  // Đơn đã bị hủy/hết hạn trong lúc khách thanh toán: không "sống lại" đơn và không trừ kho lần nữa,
+  // chuyển vào hàng chờ hoàn tiền cho Admin xử lý.
+  if (order.status !== "PENDING_PAYMENT") {
+    transaction.status = responseCode === "00" ? "SUCCESS" : "FAILED";
+    transaction.raw_response = query;
+    await transaction.save();
+    if (responseCode === "00" && order.status === "CANCELLED") {
+      await ShopOrder.updateMany(
+        { order_id: order._id, status: "CANCELLED" },
+        { status: "REFUNDING", payment_status: "PAID" }
+      );
+      await Order.updateOne({ _id: order._id }, { payment_status: "PAID" });
+    }
+    return { status: "FAILED", order_id: order._id };
+  }
+
   if (responseCode === "00") {
     // THÀNH CÔNG
     const session = await mongoose.startSession();
     try {
       await session.withTransaction(async () => {
-        transaction.status = "SUCCESS";
-        transaction.raw_response = query;
-        await transaction.save({ session });
+        // Chỉ chuyển PAID nếu đơn vẫn đang chờ thanh toán (tránh đụng với thao tác hủy)
+        const paidOrder = await Order.findOneAndUpdate(
+          { _id: order._id, status: "PENDING_PAYMENT" },
+          { status: "PAID", payment_status: "PAID" },
+          { new: true, session }
+        );
+        if (!paidOrder) {
+          throw new ApiError(409, "Đơn hàng vừa được cập nhật, vui lòng kiểm tra lại");
+        }
 
-        order.status = "PAID";
-        order.payment_status = "PAID";
-        await order.save({ session });
+        await PaymentTransaction.updateOne(
+          { _id: transaction._id },
+          { status: "SUCCESS", raw_response: query },
+          { session }
+        );
 
         const shopOrders = await ShopOrder.find({ order_id: order._id }).session(session);
         const shopOrderIds = shopOrders.map((so) => so._id);

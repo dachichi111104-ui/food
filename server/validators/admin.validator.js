@@ -3,8 +3,8 @@ const { validate } = require("./_shared");
 
 const approveShopRules = [
   body("status")
-    .isIn(["approved", "rejected"])
-    .withMessage("status must be approved or rejected"),
+    .isIn(["approved", "rejected", "suspended", "hidden"])
+    .withMessage("Trạng thái quán không hợp lệ"),
   validate,
 ];
 

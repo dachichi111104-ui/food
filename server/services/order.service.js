@@ -1,39 +1,65 @@
 const mongoose = require("mongoose");
-const { Order, ShopOrder, OrderItem, Cart, CartItem, Review, User, Voucher, ProductVariant, Shipment } = require("../models");
+const { Order, ShopOrder, OrderItem, Cart, CartItem, Review, User, Voucher, ProductVariant, Shipment, Shop } = require("../models");
 const cartService = require("./cart.service");
 const inventoryService = require("./inventory.service");
 const voucherService = require("./voucher.service");
 const emailService = require("./email.service");
+const { closeOrder } = require("./orderClosure.service");
 const ApiError = require("../utils/ApiError");
 const { canTransition } = require("../utils/orderStateMachine");
+const { parseLocation, MAX_DELIVERY_KM } = require("../utils/geo");
+
+const PHONE_PATTERN = /^\+?[0-9][0-9 .-]{7,14}$/;
+
+const clean = (value) => (typeof value === "string" ? value.trim() : "");
 
 /**
- * Checkout: Cart -> Order + nhiều ShopOrder + nhiều OrderItem.
+ * Checkout: các món được chọn của ĐÚNG 1 QUÁN -> 1 Order + 1 ShopOrder + nhiều OrderItem.
  * Toàn bộ chạy trong 1 transaction: nếu bất kỳ variant nào hết hàng,
  * rollback toàn bộ, không tạo Order nào cả.
  */
 const checkout = async (userId, payload = {}) => {
-  const {
-    shop_id = null,
-    payment_method = "VNPAY",
-    recipient_name = "",
-    recipient_phone = "",
-    shipping_address = "",
-    voucher_code = "",
-  } = payload;
+  const { shop_id = null, item_ids = null, payment_method = "VNPAY", voucher_code = "" } = payload;
+  const recipient_name = clean(payload.recipient_name);
+  const recipient_phone = clean(payload.recipient_phone);
+  const shipping_address = clean(payload.shipping_address);
+  const delivery_note = clean(payload.delivery_note).slice(0, 300);
+  const location = parseLocation(payload.delivery_location);
 
-  const { shopOrders: groups } = await cartService.getCartGroupedByShop(userId, shop_id);
-
-  if (!groups || groups.length === 0) {
-    throw new ApiError(400, "Giỏ hàng của bạn đang trống.");
+  if (!["COD", "VNPAY"].includes(payment_method)) {
+    throw new ApiError(400, "Phương thức thanh toán không hợp lệ");
+  }
+  if (!recipient_name || !shipping_address) {
+    throw new ApiError(400, "Vui lòng chọn địa chỉ giao hàng (tên người nhận và địa chỉ)");
+  }
+  if (!PHONE_PATTERN.test(recipient_phone)) {
+    throw new ApiError(400, "Số điện thoại người nhận không hợp lệ");
   }
 
-  // Luôn đảm bảo 1 ĐƠN HÀNG = 1 QUÁN ĂN (Single-Shop Order)
-  // Nếu giỏ hàng có nhiều quán mà chưa chọn shop_id, mặc định lấy quán đầu tiên
+  const { shopOrders: groups } = await cartService.getCheckoutGroup(userId, {
+    shopId: shop_id,
+    itemIds: item_ids,
+    location,
+  });
+
   const selectedGroup = groups[0];
+  if (selectedGroup.out_of_range) {
+    throw new ApiError(
+      400,
+      `Địa chỉ giao cách quán ${selectedGroup.distance_km}km, vượt quá phạm vi giao hàng ${MAX_DELIVERY_KM}km`
+    );
+  }
   const orderSubtotal = selectedGroup.subtotal_amount;
-  const orderShippingFee = selectedGroup.shipping_fee || 15000;
+  const orderShippingFee = selectedGroup.shipping_fee;
   const orderTotalBeforeDiscount = orderSubtotal + orderShippingFee;
+  const deliveryFields = {
+    recipient_name,
+    recipient_phone,
+    shipping_address,
+    delivery_note,
+    delivery_location: location || undefined,
+    distance_km: selectedGroup.distance_km,
+  };
 
   // Xử lý áp dụng voucher nếu có
   let voucherData = null;
@@ -42,6 +68,7 @@ const checkout = async (userId, payload = {}) => {
     voucherData = await voucherService.applyVoucher({
       code: voucher_code.trim(),
       order_subtotal: orderSubtotal,
+      shop_id: selectedGroup.shop_id,
     });
     discountAmount = voucherData.discount_amount || 0;
   }
@@ -58,6 +85,14 @@ const checkout = async (userId, payload = {}) => {
 
   try {
     await session.withTransaction(async () => {
+      // 0. Rút các món khỏi giỏ trước: chặn bấm đặt 2 lần tạo ra 2 đơn
+      const cart = await Cart.findOne({ user_id: userId }).session(session);
+      const cartItemIds = selectedGroup.items.map((i) => i.item_id);
+      const removed = await CartItem.deleteMany({ _id: { $in: cartItemIds }, cart_id: cart._id }).session(session);
+      if (removed.deletedCount !== cartItemIds.length) {
+        throw new ApiError(409, "Giỏ hàng đã thay đổi, vui lòng kiểm tra lại giỏ hàng.");
+      }
+
       // 1. Tạo Order gắn liền trực tiếp với đúng Quán ăn (Single-Shop)
       const [order] = await Order.create(
         [
@@ -69,9 +104,7 @@ const checkout = async (userId, payload = {}) => {
             total_amount: finalTotal,
             payment_method,
             payment_status: initialPaymentStatus,
-            recipient_name,
-            recipient_phone,
-            shipping_address,
+            ...deliveryFields,
             status: initialOrderStatus,
             voucher_id: voucherData?.voucher_id || null,
             discount_amount: discountAmount,
@@ -82,11 +115,21 @@ const checkout = async (userId, payload = {}) => {
 
       // Cập nhật lượt sử dụng của voucher
       if (voucherData?.voucher_id) {
-        await Voucher.findByIdAndUpdate(
-          voucherData.voucher_id,
+        // Tăng lượt dùng nguyên tử: chỉ thành công khi chưa vượt usage_limit
+        const updatedVoucher = await Voucher.findOneAndUpdate(
+          {
+            _id: voucherData.voucher_id,
+            $or: [
+              { usage_limit: null },
+              { $expr: { $lt: ["$used_count", "$usage_limit"] } },
+            ],
+          },
           { $inc: { used_count: 1 } },
           { session }
         );
+        if (!updatedVoucher) {
+          throw new ApiError(400, "Mã ưu đãi đã hết lượt sử dụng");
+        }
       }
 
       // 2. Tạo 1 ShopOrder tương ứng cho Quán quản lý và chuẩn bị món
@@ -99,9 +142,7 @@ const checkout = async (userId, payload = {}) => {
             shipping_fee: orderShippingFee,
             payment_method,
             payment_status: initialPaymentStatus,
-            recipient_name,
-            recipient_phone,
-            shipping_address,
+            ...deliveryFields,
             voucher_id: voucherData?.voucher_id || null,
             discount_amount: discountAmount,
             status: initialShopOrderStatus,
@@ -141,20 +182,11 @@ const checkout = async (userId, payload = {}) => {
               variant_name_snapshot: item.variant.name,
               quantity: item.quantity,
               price_at_order: item.variant.price,
+              note: item.note,
             },
           ],
           { session }
         );
-      }
-
-      // 3. Xoá các món của shop này khỏi Cart sau khi tạo Order thành công
-      const cart = await Cart.findOne({ user_id: userId }).session(session);
-      if (cart) {
-        const itemIdsToRemove = selectedGroup.items.map((i) => i.item_id);
-        await CartItem.deleteMany({
-          _id: { $in: itemIdsToRemove },
-          cart_id: cart._id,
-        }).session(session);
       }
 
       createdOrder = order;
@@ -196,7 +228,7 @@ const checkout = async (userId, payload = {}) => {
 const getOrderDetail = async (userId, orderId) => {
   const order = await Order.findOne({ _id: orderId, user_id: userId });
   if (!order) {
-    throw new ApiError(404, "Order not found");
+    throw new ApiError(404, "Không tìm thấy đơn hàng");
   }
 
   const shopOrders = await ShopOrder.find({ order_id: order._id });
@@ -208,92 +240,97 @@ const getOrderDetail = async (userId, orderId) => {
   const reviewMap = new Map();
   reviews.forEach((r) => reviewMap.set(r.order_item_id.toString(), r));
 
+  const shops = await Shop.find({ _id: { $in: shopOrders.map((so) => so.shop_id) } });
+  const shipments = await Shipment.find({ shop_order_id: { $in: shopOrderIds } });
+  const shippers = await User.find(
+    { _id: { $in: shipments.map((s) => s.shipper_id).filter(Boolean) } },
+    { name: 1, phone: 1 }
+  );
+
   return {
     order,
-    shopOrders: shopOrders.map((so) => ({
-      ...so.toObject(),
-      items: items
-        .map((i) => {
-          const itemObj = i.toObject();
-          itemObj.review = reviewMap.get(i._id.toString()) || null;
-          return itemObj;
-        })
-        .filter((i) => i.shop_order_id.toString() === so._id.toString()),
-    })),
+    shopOrders: shopOrders.map((so) => {
+      const shop = shops.find((s) => String(s._id) === String(so.shop_id));
+      const shipment = shipments.find((s) => String(s.shop_order_id) === String(so._id));
+      const shipper = shipment && shippers.find((u) => String(u._id) === String(shipment.shipper_id));
+      // Chỉ chia sẻ SĐT và vị trí tài xế trong lúc đang thực hiện đơn
+      const active = shipment && ["ASSIGNED", "HANDED_TO_SHIPPER"].includes(shipment.status);
+
+      return {
+        ...so.toObject(),
+        shop: shop
+          ? { id: shop._id, name: shop.name, address: shop.address, location: parseLocation(shop) }
+          : null,
+        shipment: shipment
+          ? {
+              status: shipment.status,
+              shipper: shipper ? { name: shipper.name, phone: active ? shipper.phone : null } : null,
+              location:
+                active && parseLocation(shipment.location)
+                  ? { ...parseLocation(shipment.location), updated_at: shipment.location.updated_at }
+                  : null,
+            }
+          : null,
+        items: items
+          .map((i) => {
+            const itemObj = i.toObject();
+            itemObj.review = reviewMap.get(i._id.toString()) || null;
+            return itemObj;
+          })
+          .filter((i) => i.shop_order_id.toString() === so._id.toString()),
+      };
+    }),
   };
 };
 
-const listMyOrders = async (userId, { page = 1, limit = 10 }) => {
+const listMyOrders = async (userId, { page = 1, limit = 100 }) => {
+  const safePage = Math.max(Number(page) || 1, 1);
+  const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 200);
   const orders = await Order.find({ user_id: userId })
     .sort({ createdAt: -1 })
-    .skip((page - 1) * limit)
-    .limit(Number(limit));
+    .skip((safePage - 1) * safeLimit)
+    .limit(safeLimit)
+    .lean();
 
   const total = await Order.countDocuments({ user_id: userId });
 
-  return { orders, total, page: Number(page), limit: Number(limit) };
+  const shopOrders = await ShopOrder.find({ order_id: { $in: orders.map((o) => o._id) } }).lean();
+  const shops = await Shop.find({ _id: { $in: shopOrders.map((so) => so.shop_id) } }, { name: 1 }).lean();
+
+  const enriched = orders.map((o) => {
+    const so = shopOrders.find((x) => String(x.order_id) === String(o._id));
+    const shop = so && shops.find((s) => String(s._id) === String(so.shop_id));
+    return {
+      ...o,
+      shop_name: shop?.name || "",
+      shop_order_id: so?._id || null,
+      shop_order_status: so?.status || null,
+    };
+  });
+
+  return { orders: enriched, total, page: safePage, limit: safeLimit };
 };
 
 /**
  * Huỷ đơn theo điều kiện nghiệp vụ:
- * Buyer chỉ huỷ được khi TẤT CẢ ShopOrder đang ở PENDING_PAYMENT hoặc CONFIRMED.
- * Huỷ sẽ giải phóng reserved_quantity của toàn bộ item trong Order.
+ * Buyer chỉ huỷ được khi ShopOrder đang ở PENDING_PAYMENT hoặc CONFIRMED.
  */
 const cancelOrder = async (userId, orderId) => {
   const order = await Order.findOne({ _id: orderId, user_id: userId });
   if (!order) {
     throw new ApiError(404, "Không tìm thấy đơn hàng");
   }
-  if (order.status === "CANCELLED") {
-    throw new ApiError(400, "Đơn hàng này đã bị hủy trước đó");
-  }
-
-  const shopOrders = await ShopOrder.find({ order_id: order._id });
-  const nonCancellable = shopOrders.some(
-    (so) => !["PENDING_PAYMENT", "CONFIRMED"].includes(so.status)
-  );
-  if (nonCancellable) {
-    throw new ApiError(400, "Quán ăn đã bắt đầu chuẩn bị hoặc đang giao hàng, không thể hủy đơn vào lúc này");
-  }
-
-  const shopOrderIds = shopOrders.map((so) => so._id);
-  const items = await OrderItem.find({ shop_order_id: { $in: shopOrderIds } });
 
   const session = await mongoose.startSession();
   try {
-    await session.withTransaction(async () => {
-      for (const item of items) {
-        if (order.payment_method === "COD") {
-          // COD đã commitStock khi tạo đơn, nên hoàn lại vào stock
-          await ProductVariant.findOneAndUpdate(
-            { _id: item.variant_id },
-            { $inc: { stock: item.quantity } },
-            { session }
-          );
-        } else {
-          // VNPAY PENDING_PAYMENT chỉ mới reserve, giải phóng reserved_quantity
-          await inventoryService.releaseStock(item.variant_id, item.quantity, session);
-        }
-      }
-
-      // Giảm used_count của voucher nếu đơn hàng có áp dụng
-      if (order.voucher_id) {
-        await Voucher.findByIdAndUpdate(
-          order.voucher_id,
-          { $inc: { used_count: -1 } },
-          { session }
-        );
-      }
-
-      order.status = "CANCELLED";
-      await order.save({ session });
-
-      await ShopOrder.updateMany(
-        { order_id: order._id },
-        { status: "CANCELLED" },
-        { session }
-      );
-    });
+    await session.withTransaction(() =>
+      closeOrder(order._id, {
+        session,
+        allowedStatuses: ["PENDING_PAYMENT", "CONFIRMED"],
+        reason: "Khách hàng hủy đơn",
+        blockedMessage: "Quán ăn đã bắt đầu chuẩn bị hoặc đang giao hàng, không thể hủy đơn vào lúc này",
+      })
+    );
   } finally {
     await session.endSession();
   }
@@ -359,31 +396,15 @@ const cancelExpiredUnpaidOrders = async () => {
   let cancelledCount = 0;
   for (const order of expiredOrders) {
     try {
-      const shopOrders = await ShopOrder.find({ order_id: order._id });
-      const shopOrderIds = shopOrders.map((so) => so._id);
-      const items = await OrderItem.find({ shop_order_id: { $in: shopOrderIds } });
-
       const session = await mongoose.startSession();
       try {
-        await session.withTransaction(async () => {
-          for (const item of items) {
-            await inventoryService.releaseStock(item.variant_id, item.quantity, session);
-          }
-          if (order.voucher_id) {
-            await Voucher.findByIdAndUpdate(
-              order.voucher_id,
-              { $inc: { used_count: -1 } },
-              { session }
-            );
-          }
-          order.status = "CANCELLED";
-          await order.save({ session });
-          await ShopOrder.updateMany(
-            { order_id: order._id },
-            { status: "CANCELLED" },
-            { session }
-          );
-        });
+        await session.withTransaction(() =>
+          closeOrder(order._id, {
+            session,
+            allowedStatuses: ["PENDING_PAYMENT"],
+            reason: "Quá hạn thanh toán 24 giờ",
+          })
+        );
         cancelledCount++;
       } finally {
         await session.endSession();

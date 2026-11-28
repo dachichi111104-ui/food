@@ -7,18 +7,23 @@ const CartContext = createContext(null);
 export const CartProvider = ({ children }) => {
   const { user } = useAuth();
   const [cartCount, setCartCount] = useState(0);
+  const [cartShops, setCartShops] = useState([]); // các quán đang có món trong giỏ
 
   const refreshCartCount = useCallback(async () => {
     if (!user || user.role !== "buyer") {
       setCartCount(0);
+      setCartShops([]);
       return;
     }
     try {
       const cart = await getCart();
-      const total = (cart.items || []).reduce((sum, item) => sum + (item.quantity || 0), 0);
-      setCartCount(total);
+      const items = cart.items || [];
+      setCartCount(items.reduce((sum, item) => sum + (item.quantity || 0), 0));
+      const shops = new Map(items.filter((i) => i.shop).map((i) => [i.shop.id, i.shop.name]));
+      setCartShops([...shops].map(([id, name]) => ({ id, name })));
     } catch {
       setCartCount(0);
+      setCartShops([]);
     }
   }, [user]);
 
@@ -27,7 +32,7 @@ export const CartProvider = ({ children }) => {
   }, [refreshCartCount]);
 
   return (
-    <CartContext.Provider value={{ cartCount, refreshCartCount }}>
+    <CartContext.Provider value={{ cartCount, cartShops, refreshCartCount }}>
       {children}
     </CartContext.Provider>
   );

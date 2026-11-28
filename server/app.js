@@ -26,6 +26,9 @@ const messageRoute = require("./routes/message.route");
 
 const app = express();
 
+// Chạy sau reverse proxy (Render/Vercel): lấy đúng IP khách cho giới hạn tần suất
+app.set("trust proxy", 1);
+
 // Security HTTP headers
 app.use(helmet());
 
@@ -36,6 +39,8 @@ app.use(
     credentials: true,
   })
 );
+// Khiếu nại có kèm ảnh minh chứng (base64) nên cần giới hạn body lớn hơn
+app.use("/api/reports", express.json({ limit: "8mb" }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(morgan("dev"));

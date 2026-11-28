@@ -28,6 +28,12 @@ const orderSchema = new mongoose.Schema(
     recipient_name: { type: String, default: "" },
     recipient_phone: { type: String, default: "" },
     shipping_address: { type: String, default: "" },
+    delivery_note: { type: String, trim: true, maxlength: 300, default: "" },
+    delivery_location: {
+      lat: { type: Number },
+      lng: { type: Number },
+    },
+    distance_km: { type: Number, default: null },
     status: {
       type: String,
       enum: ["PENDING_PAYMENT", "UNPAID_COD", "PAID", "COMPLETED", "CANCELLED"],

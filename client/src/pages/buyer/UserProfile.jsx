@@ -1,102 +1,52 @@
 import { useState, useEffect } from "react";
 import { useAuth } from "../../context/AuthContext";
 import api from "../../services/api";
-import { listAddresses, createAddress, deleteAddress, setDefaultAddress } from "../../services/address.service";
-import { VIETNAM_LOCATIONS } from "../../data/vietnamLocations";
-import AddressMapPicker from "../../components/AddressMapPicker";
-import { User, Phone, Lock, Camera, CheckCircle2, Loader2, KeyRound, Upload, Plus, Trash2, Bookmark, Navigation, MapPin } from "lucide-react";
+import { listAddresses, createAddress, updateAddress, deleteAddress, setDefaultAddress } from "../../services/address.service";
+import AddressFields, { EMPTY_ADDRESS, joinAddress } from "../../components/AddressFields";
+import { useSearchParams } from "react-router-dom";
+import { User, CheckCircle2, Loader2, KeyRound, Upload, Plus, Trash2, Bookmark, Pencil, MapPin } from "lucide-react";
+
+const PRESET_LABELS = ["Nhà", "Trường", "Công ty"];
 
 const UserProfile = () => {
   const { user, setUser } = useAuth();
-  const [activeTab, setActiveTab] = useState("info"); // 'info' | 'addresses' | 'password'
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const [activeTab, setActiveTab] = useState(
+    requestedTab === "addresses" && user?.role === "buyer" ? "addresses" : "info"
+  ); // 'info' | 'addresses' | 'password'
   const [loading, setLoading] = useState(false);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [msg, setMsg] = useState({ type: "", text: "" });
 
   /* Saved Addresses list for Buyer */
   const [savedAddresses, setSavedAddresses] = useState([]);
-  const [showAddAddrModal, setShowAddAddrModal] = useState(false);
-  const [showMapPicker, setShowMapPicker] = useState(false);
-  const [gpsLoading, setGpsLoading] = useState(false);
+  const [showAddrModal, setShowAddrModal] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [addrError, setAddrError] = useState("");
   const [selectedLabelTab, setSelectedLabelTab] = useState("Nhà");
   const [customLabelInput, setCustomLabelInput] = useState("");
+  const [addr, setAddr] = useState({ ...EMPTY_ADDRESS, recipient_name: "", recipient_phone: "" });
 
-  const [newAddr, setNewAddr] = useState({
-    recipient_name: user?.name || "",
-    recipient_phone: user?.phone || "",
-    city: "TP. Hồ Chí Minh",
-    district: "Quận 1",
-    ward: "Phường Bến Nghé",
-    street: "Nguyễn Huệ",
-    house_number: "",
-    is_default: false,
-  });
-
-  const handleDirectGPSLocation = () => {
-    if (!navigator.geolocation) {
-      alert("Trình duyệt không hỗ trợ vị trí GPS!");
-      return;
-    }
-    setGpsLoading(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude, longitude } = pos.coords;
-        try {
-          const res = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`
-          );
-          const data = await res.json();
-          if (data && data.address) {
-            const addr = data.address;
-            const city = addr.city || addr.town || addr.state || "TP. Hồ Chí Minh";
-            const district = addr.suburb || addr.district || addr.county || "Quận 1";
-            const ward = addr.quarter || addr.neighbourhood || addr.village || "Phường Bến Nghé";
-            const road = addr.road || "Nguyễn Huệ";
-            const houseNum = addr.house_number || "Vị trí GPS";
-
-            // Find matching location in VIETNAM_LOCATIONS dataset
-            const matchedCityObj = VIETNAM_LOCATIONS.find((c) => c.city.includes(city) || city.includes(c.city)) || VIETNAM_LOCATIONS[0];
-            const matchedDistObj = matchedCityObj.districts.find((d) => d.name.includes(district) || district.includes(d.name)) || matchedCityObj.districts[0];
-
-            setNewAddr((prev) => ({
-              ...prev,
-              city: matchedCityObj.city,
-              district: matchedDistObj.name,
-              ward: matchedDistObj.wards.includes(ward) ? ward : matchedDistObj.wards[0],
-              street: matchedDistObj.streets.includes(road) ? road : matchedDistObj.streets[0],
-              house_number: houseNum,
-            }));
-          }
-        } catch {
-          // ignore
-        } finally {
-          setGpsLoading(false);
-        }
-      },
-      (err) => {
-        setGpsLoading(false);
-        alert("Không thể lấy GPS: " + (err.message || "Bật quyền vị trí."));
-      },
-      { enableHighAccuracy: true }
-    );
+  const openAddressModal = (existing = null) => {
+    setEditingId(existing?._id || null);
+    setAddrError("");
+    const label = existing?.label || "Nhà";
+    setSelectedLabelTab(PRESET_LABELS.includes(label) ? label : "Khác");
+    setCustomLabelInput(PRESET_LABELS.includes(label) ? "" : label);
+    setAddr({
+      ...EMPTY_ADDRESS,
+      recipient_name: user?.name || "",
+      recipient_phone: user?.phone || "",
+      ...(existing || {}),
+    });
+    setShowAddrModal(true);
   };
 
-  const handleMapSelectLocation = (mapData) => {
-    if (mapData.parsedLocation) {
-      const { city, district, ward, road, houseNumber } = mapData.parsedLocation;
-      const matchedCityObj = VIETNAM_LOCATIONS.find((c) => c.city.includes(city) || city.includes(c.city)) || VIETNAM_LOCATIONS[0];
-      const matchedDistObj = matchedCityObj.districts.find((d) => d.name.includes(district) || district.includes(d.name)) || matchedCityObj.districts[0];
-
-      setNewAddr((prev) => ({
-        ...prev,
-        city: matchedCityObj.city,
-        district: matchedDistObj.name,
-        ward: matchedDistObj.wards.includes(ward) ? ward : matchedDistObj.wards[0],
-        street: matchedDistObj.streets.includes(road) ? road : matchedDistObj.streets[0],
-        house_number: houseNumber || "Địa chỉ theo map",
-      }));
-    }
-  };
+  useEffect(() => {
+    if (searchParams.get("add") === "1" && user?.role === "buyer") openAddressModal();
+  }, []);
 
   /* Info Form */
   const [form, setForm] = useState({
@@ -132,43 +82,8 @@ const UserProfile = () => {
         phone: user.phone || "",
         avatar_url: user.avatar_url || "",
       });
-      setNewAddr((prev) => ({
-        ...prev,
-        recipient_name: user.name || "",
-        recipient_phone: user.phone || "",
-      }));
     }
   }, [user]);
-
-  // Dependent dropdown calculation for Add Address modal
-  const modalCityObj = VIETNAM_LOCATIONS.find((c) => c.city === newAddr.city) || VIETNAM_LOCATIONS[0];
-  const modalDistrictObj = modalCityObj.districts.find((d) => d.name === newAddr.district) || modalCityObj.districts[0];
-
-  const modalAvailableDistricts = modalCityObj.districts;
-  const modalAvailableWards = modalDistrictObj.wards;
-  const modalAvailableStreets = modalDistrictObj.streets;
-
-  const handleModalCityChange = (newCity) => {
-    const cityObj = VIETNAM_LOCATIONS.find((c) => c.city === newCity) || VIETNAM_LOCATIONS[0];
-    const defaultDist = cityObj.districts[0];
-    setNewAddr({
-      ...newAddr,
-      city: newCity,
-      district: defaultDist.name,
-      ward: defaultDist.wards[0],
-      street: defaultDist.streets[0],
-    });
-  };
-
-  const handleModalDistrictChange = (newDist) => {
-    const distObj = modalCityObj.districts.find((d) => d.name === newDist) || modalCityObj.districts[0];
-    setNewAddr({
-      ...newAddr,
-      district: newDist,
-      ward: distObj.wards[0],
-      street: distObj.streets[0],
-    });
-  };
 
   const handleAvatarFileSelect = async (e) => {
     const file = e.target.files?.[0];
@@ -213,34 +128,47 @@ const UserProfile = () => {
     }
   };
 
-  const handleCreateNewAddress = async (e) => {
+  const handleSaveAddress = async (e) => {
     e.preventDefault();
     setLoading(true);
+    setAddrError("");
 
-    const finalLabel = selectedLabelTab === "Khác" ? (customLabelInput.trim() || "Địa chỉ khác") : selectedLabelTab;
+    const label = selectedLabelTab === "Khác" ? (customLabelInput.trim() || "Địa chỉ khác") : selectedLabelTab;
+    const payload = {
+      label,
+      recipient_name: addr.recipient_name,
+      recipient_phone: addr.recipient_phone,
+      city: addr.city,
+      district: addr.district,
+      ward: addr.ward,
+      street: addr.street,
+      house_number: addr.house_number,
+      latitude: addr.latitude ?? null,
+      longitude: addr.longitude ?? null,
+      full_address: joinAddress(addr),
+    };
 
     try {
-      await createAddress({
-        ...newAddr,
-        label: finalLabel,
-      });
-      setShowAddAddrModal(false);
-      setCustomLabelInput("");
+      if (editingId) await updateAddress(editingId, payload);
+      else await createAddress(payload);
+      setShowAddrModal(false);
       fetchSavedAddresses();
-      setMsg({ type: "success", text: "Đã thêm địa chỉ giao hàng mới vào sổ địa chỉ!" });
+      setMsg({ type: "success", text: editingId ? "Đã cập nhật địa chỉ." : "Đã thêm địa chỉ giao hàng mới vào sổ địa chỉ!" });
     } catch (err) {
-      setMsg({ type: "error", text: err.response?.data?.message || "Thêm địa chỉ thất bại" });
+      setAddrError(err.response?.data?.message || "Lưu địa chỉ thất bại");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleDeleteAddressItem = async (addrId) => {
+  const handleDeleteAddressItem = async () => {
     try {
-      await deleteAddress(addrId);
+      await deleteAddress(deleteTarget);
       fetchSavedAddresses();
-    } catch {
-      // ignore
+    } catch (err) {
+      setMsg({ type: "error", text: err.response?.data?.message || "Xóa địa chỉ thất bại" });
+    } finally {
+      setDeleteTarget(null);
     }
   };
 
@@ -248,8 +176,8 @@ const UserProfile = () => {
     try {
       await setDefaultAddress(addrId);
       fetchSavedAddresses();
-    } catch {
-      // ignore
+    } catch (err) {
+      setMsg({ type: "error", text: err.response?.data?.message || "Không đặt được địa chỉ mặc định" });
     }
   };
 
@@ -279,50 +207,35 @@ const UserProfile = () => {
 
   return (
     <div style={{ background: "var(--color-bg)", minHeight: "75vh", padding: "40px 0 64px" }}>
-      {/* Map Picker Modal */}
-      {showMapPicker && (
-        <AddressMapPicker
-          onSelectLocation={handleMapSelectLocation}
-          onClose={() => setShowMapPicker(false)}
-        />
+      {deleteTarget && (
+        <div className="logout-modal-overlay" onClick={() => setDeleteTarget(null)}>
+          <div className="logout-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="logout-modal-icon"><Trash2 size={24} color="var(--color-danger)" /></div>
+            <div className="logout-modal-title">Xóa địa chỉ này?</div>
+            <p className="logout-modal-desc">Địa chỉ sẽ bị xóa khỏi sổ địa chỉ của bạn.</p>
+            <div className="logout-modal-actions">
+              <button className="btn btn-outline" onClick={() => setDeleteTarget(null)}>Hủy</button>
+              <button className="btn btn-danger" onClick={handleDeleteAddressItem}>Xóa</button>
+            </div>
+          </div>
+        </div>
       )}
 
-      {/* Add Address Modal for Buyer */}
-      {showAddAddrModal && isBuyer && (
-        <div className="logout-modal-overlay" onClick={() => setShowAddAddrModal(false)}>
+      {/* Add / Edit Address Modal for Buyer */}
+      {showAddrModal && isBuyer && (
+        <div className="logout-modal-overlay" onClick={() => setShowAddrModal(false)}>
           <div className="logout-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 540, textAlign: "left" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-              <h3 style={{ fontSize: 18, margin: 0 }}>Thêm địa chỉ mới vào Sổ địa chỉ</h3>
-            </div>
+            <h3 style={{ fontSize: 18, marginBottom: 16 }}>
+              {editingId ? "Sửa địa chỉ" : "Thêm địa chỉ mới vào Sổ địa chỉ"}
+            </h3>
 
-            {/* Auto GPS and Map pickers */}
-            <div style={{ padding: "10px 12px", background: "var(--color-cream-mid)", borderRadius: "var(--radius-sm)", marginBottom: 14, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                onClick={handleDirectGPSLocation}
-                disabled={gpsLoading}
-                style={{ background: "#fff", display: "flex", alignItems: "center", gap: 6, fontSize: 12.5 }}
-              >
-                {gpsLoading ? <Loader2 size={13} className="spin" /> : <Navigation size={13} color="var(--color-primary)" />}
-                Lấy vị trí GPS hiện tại
-              </button>
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                onClick={() => setShowMapPicker(true)}
-                style={{ background: "#fff", display: "flex", alignItems: "center", gap: 6, fontSize: 12.5 }}
-              >
-                <MapPin size={13} color="var(--color-primary)" />
-                Mở bản đồ chọn vị trí
-              </button>
-            </div>
+            <form onSubmit={handleSaveAddress} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              {addrError && <div className="alert alert-error" style={{ fontSize: 13 }}>{addrError}</div>}
 
-            <form onSubmit={handleCreateNewAddress} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <div className="field">
                 <label>Đặt tên nhãn địa chỉ *</label>
-                <div style={{ display: "flex", gap: 10, marginBottom: selectedLabelTab === "Khác" ? 10 : 0 }}>
-                  {["Nhà", "Trường", "Công ty", "Khác"].map((lbl) => (
+                <div style={{ display: "flex", gap: 10, marginBottom: selectedLabelTab === "Khác" ? 10 : 0, flexWrap: "wrap" }}>
+                  {[...PRESET_LABELS, "Khác"].map((lbl) => (
                     <button
                       key={lbl}
                       type="button"
@@ -336,71 +249,32 @@ const UserProfile = () => {
                 {selectedLabelTab === "Khác" && (
                   <input
                     className="input"
-                    placeholder="Nhập tên địa chỉ riêng (VD: Nhà bạn gái, Ký túc xá B...)"
+                    placeholder="Nhập tên địa chỉ riêng (VD: Ký túc xá B...)"
                     value={customLabelInput}
+                    maxLength={40}
                     onChange={(e) => setCustomLabelInput(e.target.value)}
                     required
                   />
                 )}
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+              <div className="form-row">
                 <div className="field">
                   <label>Tên người nhận *</label>
-                  <input className="input" value={newAddr.recipient_name} onChange={(e) => setNewAddr({ ...newAddr, recipient_name: e.target.value })} required />
+                  <input className="input" value={addr.recipient_name} onChange={(e) => setAddr({ ...addr, recipient_name: e.target.value })} required />
                 </div>
                 <div className="field">
                   <label>SĐT người nhận *</label>
-                  <input className="input" value={newAddr.recipient_phone} onChange={(e) => setNewAddr({ ...newAddr, recipient_phone: e.target.value })} required />
+                  <input className="input" type="tel" value={addr.recipient_phone} pattern="\+?[0-9][0-9 .\-]{7,14}" title="Số điện thoại gồm 8-15 chữ số"
+                    onChange={(e) => setAddr({ ...addr, recipient_phone: e.target.value })} required />
                 </div>
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                <div className="field">
-                  <label>Thành phố *</label>
-                  <select className="input" value={newAddr.city} onChange={(e) => handleModalCityChange(e.target.value)}>
-                    {VIETNAM_LOCATIONS.map((c) => (
-                      <option key={c.city} value={c.city}>{c.city}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label>Quận / Huyện *</label>
-                  <select className="input" value={newAddr.district} onChange={(e) => handleModalDistrictChange(e.target.value)}>
-                    {modalAvailableDistricts.map((d) => (
-                      <option key={d.name} value={d.name}>{d.name}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+              <AddressFields value={addr} onChange={setAddr} />
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                <div className="field">
-                  <label>Phường / Xã *</label>
-                  <select className="input" value={newAddr.ward} onChange={(e) => setNewAddr({ ...newAddr, ward: e.target.value })}>
-                    {modalAvailableWards.map((w) => (
-                      <option key={w} value={w}>{w}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label>Tên đường *</label>
-                  <select className="input" value={newAddr.street} onChange={(e) => setNewAddr({ ...newAddr, street: e.target.value })}>
-                    {modalAvailableStreets.map((st) => (
-                      <option key={st} value={st}>{st}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="field">
-                <label>Số nhà *</label>
-                <input className="input" placeholder="VD: 45A" value={newAddr.house_number} onChange={(e) => setNewAddr({ ...newAddr, house_number: e.target.value })} required />
-              </div>
-
-              <div style={{ marginTop: 14, display: "flex", gap: 10, justifyContent: "flex-end" }}>
-                <button type="button" className="btn btn-outline" onClick={() => setShowAddAddrModal(false)}>Hủy</button>
-                <button type="submit" className="btn btn-primary" disabled={loading}>Lưu địa chỉ này</button>
+              <div style={{ marginTop: 6, display: "flex", gap: 10, justifyContent: "flex-end" }}>
+                <button type="button" className="btn btn-outline" onClick={() => setShowAddrModal(false)}>Hủy</button>
+                <button type="submit" className="btn btn-primary" disabled={loading}>{loading ? "Đang lưu..." : "Lưu địa chỉ này"}</button>
               </div>
             </form>
           </div>
@@ -413,7 +287,7 @@ const UserProfile = () => {
           Tài khoản của tôi ({user.role === "seller" ? "Chủ quán" : user.role === "shipper" ? "Tài xế" : user.role === "admin" ? "Quản trị viên" : "Người mua"})
         </h1>
 
-        <div style={{ display: "grid", gridTemplateColumns: "250px 1fr", gap: 24, alignItems: "start" }}>
+        <div className="layout-profile">
           {/* Left Panel Sidebar */}
           <div className="card card-body" style={{ padding: 24 }}>
             <div style={{ textAlign: "center", marginBottom: 20 }}>
@@ -467,7 +341,7 @@ const UserProfile = () => {
               <form onSubmit={handleUpdateProfile} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
                 <h3 style={{ fontSize: 17, margin: 0, paddingBottom: 10, borderBottom: "1px solid var(--color-border)" }}>Thông tin tài khoản</h3>
                 <div className="field"><label>Họ và tên *</label><input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+                <div className="form-row">
                   <div className="field"><label>Email (cố định)</label><input className="input" value={user.email} disabled style={{ opacity: 0.7, background: "var(--color-cream-mid)" }} /></div>
                   <div className="field"><label>Số điện thoại *</label><input className="input" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} required /></div>
                 </div>
@@ -482,7 +356,7 @@ const UserProfile = () => {
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, paddingBottom: 10, borderBottom: "1px solid var(--color-border)" }}>
                   <h3 style={{ fontSize: 17, margin: 0 }}>Sổ địa chỉ giao hàng của tôi</h3>
-                  <button className="btn btn-primary btn-sm" onClick={() => setShowAddAddrModal(true)} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <button className="btn btn-primary btn-sm" onClick={() => openAddressModal()} style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <Plus size={14} /> Thêm địa chỉ mới
                   </button>
                 </div>
@@ -494,7 +368,7 @@ const UserProfile = () => {
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                     {savedAddresses.map((addr) => (
-                      <div key={addr._id} style={{ padding: "14px 16px", borderRadius: "var(--radius-sm)", border: "1px solid var(--color-border)", background: addr.is_default ? "var(--color-primary-pale)" : "var(--color-white)", display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                      <div key={addr._id} style={{ padding: "14px 16px", borderRadius: "var(--radius-sm)", border: "1px solid var(--color-border)", background: addr.is_default ? "var(--color-primary-pale)" : "var(--color-white)", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
                         <div>
                           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
                             <span className="badge badge-gold" style={{ fontSize: 11 }}>{addr.label}</span>
@@ -503,6 +377,11 @@ const UserProfile = () => {
                             {addr.is_default && <span className="badge badge-success" style={{ fontSize: 10 }}>Mặc định</span>}
                           </div>
                           <div style={{ fontSize: 13, color: "var(--color-muted)", lineHeight: 1.5 }}>{addr.full_address}</div>
+                          {addr.latitude != null && (
+                            <div style={{ fontSize: 12, color: "var(--color-success)", display: "flex", alignItems: "center", gap: 4, marginTop: 2 }}>
+                              <MapPin size={12} /> Đã ghim trên bản đồ
+                            </div>
+                          )}
                         </div>
 
                         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -511,7 +390,10 @@ const UserProfile = () => {
                               Đặt mặc định
                             </button>
                           )}
-                          <button style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-danger)" }} onClick={() => handleDeleteAddressItem(addr._id)}>
+                          <button title="Sửa địa chỉ" aria-label="Sửa địa chỉ" style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-primary)" }} onClick={() => openAddressModal(addr)}>
+                            <Pencil size={15} />
+                          </button>
+                          <button title="Xóa địa chỉ" aria-label="Xóa địa chỉ" style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-danger)" }} onClick={() => setDeleteTarget(addr._id)}>
                             <Trash2 size={16} />
                           </button>
                         </div>

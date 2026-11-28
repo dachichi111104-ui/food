@@ -1,4 +1,4 @@
-import { Outlet, Link, NavLink, useNavigate } from "react-router-dom";
+import { Outlet, Link, NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
 import { useState, useEffect } from "react";
@@ -41,6 +41,12 @@ const MainLayout = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    setMobileOpen(false);
+  }, [pathname]);
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 8);
@@ -172,7 +178,7 @@ const MainLayout = () => {
                     <span className="nav-username" title={user.name}>{user.name}</span>
                     <button
                       onClick={() => setShowLogoutModal(true)}
-                      className="btn btn-sm"
+                      className="btn btn-sm nav-logout-btn"
                       style={{
                         background: "rgba(255,255,255,0.12)",
                         color: "#fff",
@@ -209,8 +215,12 @@ const MainLayout = () => {
         <div className={`mobile-menu${mobileOpen ? " open" : ""}`}>
           {[
             { to: "/", icon: <Home size={16} />, label: "Trang chủ" },
-            { to: "/about", icon: <BookOpen size={16} />, label: "Câu chuyện" },
-            { to: "/support", icon: <Headphones size={16} />, label: "Hỗ trợ" },
+            ...(!user || user.role === "buyer"
+              ? [
+                  { to: "/about", icon: <BookOpen size={16} />, label: "Câu chuyện" },
+                  { to: "/support", icon: <Headphones size={16} />, label: "Hỗ trợ" },
+                ]
+              : [{ to: "/profile", icon: <User size={16} />, label: "Tài khoản của tôi" }]),
           ].map((item) => (
             <Link key={item.to} to={item.to} className="mobile-nav-link" onClick={closeMobile}
               style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -236,11 +246,19 @@ const MainLayout = () => {
                 style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <ClipboardList size={16} /> Đơn hàng của tôi
               </Link>
+              <Link to="/favorites" className="mobile-nav-link" onClick={closeMobile}
+                style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <Heart size={16} /> Quán yêu thích
+              </Link>
             </>
           )}
           {user?.role === "seller" && (
             <>
               <div className="mobile-nav-divider" />
+              <Link to="/seller/dashboard" className="mobile-nav-link" onClick={closeMobile}
+                style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <BarChart3 size={16} /> Thống kê
+              </Link>
               <Link to="/seller/shop" className="mobile-nav-link" onClick={closeMobile}
                 style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <Store size={16} /> Shop của tôi

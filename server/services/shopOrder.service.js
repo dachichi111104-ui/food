@@ -1,40 +1,44 @@
 const mongoose = require("mongoose");
-const { ShopOrder, OrderItem, Shipment, Shop } = require("../models");
-const inventoryService = require("./inventory.service");
+const { ShopOrder, OrderItem, Shipment, Shop, Order, User } = require("../models");
+const { closeOrder } = require("./orderClosure.service");
 const { canTransition } = require("../utils/orderStateMachine");
 const ApiError = require("../utils/ApiError");
 
-const getShopOfUser = async (userId) => {
-  const shop = await Shop.findOne({ user_id: userId });
-  if (!shop) throw new ApiError(404, "You don't have a shop yet");
-  return shop;
+/** Một chủ quán có thể sở hữu nhiều quán */
+const getShopsOfUser = async (userId) => {
+  const shops = await Shop.find({ user_id: userId });
+  if (!shops.length) throw new ApiError(404, "Bạn chưa có quán ăn nào");
+  return shops;
 };
 
-const listMyShopOrders = async (userId, { status, shop_id, page = 1, limit = 20 }) => {
-  let shop;
+const listMyShopOrders = async (userId, { status, shop_id, page = 1, limit = 200 }) => {
+  let shops = await getShopsOfUser(userId);
   if (shop_id) {
-    shop = await Shop.findOne({ _id: shop_id, user_id: userId });
-  }
-  if (!shop) {
-    shop = await getShopOfUser(userId);
+    shops = shops.filter((s) => String(s._id) === String(shop_id));
+    if (!shops.length) throw new ApiError(404, "Quán ăn không thuộc tài khoản của bạn");
   }
 
-  const filter = { shop_id: shop._id };
+  const filter = { shop_id: { $in: shops.map((s) => s._id) } };
   if (status) filter.status = status;
 
+  const safePage = Math.max(Number(page) || 1, 1);
+  const safeLimit = Math.min(Math.max(Number(limit) || 200, 1), 5000);
   const shopOrders = await ShopOrder.find(filter)
     .sort({ createdAt: -1 })
-    .skip((page - 1) * limit)
-    .limit(Number(limit));
+    .skip((safePage - 1) * safeLimit)
+    .limit(safeLimit);
 
   const ids = shopOrders.map((so) => so._id);
   const items = await OrderItem.find({ shop_order_id: { $in: ids } });
+  const shipments = await Shipment.find({ shop_order_id: { $in: ids } }).lean();
 
   // Fetch parent Order documents to populate recipient info & user details
-  const { Order, User } = require("../models");
   const orderIds = [...new Set(shopOrders.map((so) => so.order_id.toString()))];
   const parentOrders = await Order.find({ _id: { $in: orderIds } }).lean();
-  const userIds = [...new Set(parentOrders.map((o) => o.user_id.toString()))];
+  const userIds = [
+    ...parentOrders.map((o) => o.user_id),
+    ...shipments.map((s) => s.shipper_id).filter(Boolean),
+  ];
   const users = await User.find({ _id: { $in: userIds } }, { name: 1, phone: 1, email: 1 }).lean();
 
   const orderMap = {};
@@ -48,29 +52,58 @@ const listMyShopOrders = async (userId, { status, shop_id, page = 1, limit = 20 
     shopOrders: shopOrders.map((so) => {
       const parentOrder = orderMap[so.order_id?.toString()] || {};
       const buyerUser = userMap[parentOrder.user_id?.toString()] || {};
+      const shipment = shipments.find((s) => String(s.shop_order_id) === String(so._id));
+      const shipper = shipment?.shipper_id ? userMap[String(shipment.shipper_id)] : null;
       return {
         ...so.toObject(),
+        shop_name: shops.find((s) => String(s._id) === String(so.shop_id))?.name || "",
         items: items.filter((i) => i.shop_order_id.toString() === so._id.toString()),
         recipient_name: so.recipient_name || parentOrder.recipient_name || buyerUser.name || "Khách hàng",
         recipient_phone: so.recipient_phone || parentOrder.recipient_phone || buyerUser.phone || "Chưa có SĐT",
-        shipping_address: so.shipping_address || parentOrder.shipping_address || "Địa chỉ mặc định",
+        shipping_address: so.shipping_address || parentOrder.shipping_address || "Chưa cập nhật địa chỉ",
         payment_method: so.payment_method || parentOrder.payment_method || "VNPAY",
         buyer_id: parentOrder.user_id || null,
+        shipper: shipper ? { name: shipper.name, phone: shipper.phone } : null,
+        shipment_status: shipment?.status || null,
       };
     }),
     total,
-    page: Number(page),
-    limit: Number(limit),
+    page: safePage,
+    limit: safeLimit,
   };
 };
 
 const getShopOrderOwned = async (userId, shopOrderId) => {
-  const shop = await getShopOfUser(userId);
-  const shopOrder = await ShopOrder.findOne({ _id: shopOrderId, shop_id: shop._id });
-  if (!shopOrder) {
-    throw new ApiError(404, "ShopOrder not found or not owned by your shop");
+  const shopOrder = await ShopOrder.findById(shopOrderId);
+  const owned = shopOrder && (await Shop.exists({ _id: shopOrder.shop_id, user_id: userId }));
+  if (!owned) {
+    throw new ApiError(404, "Không tìm thấy đơn hàng thuộc quán của bạn");
   }
   return shopOrder;
+};
+
+/** Tạo Shipment (chờ Shipper nhận) nếu đơn chưa có */
+const ensureShipment = (shopOrderId) =>
+  Shipment.updateOne(
+    { shop_order_id: shopOrderId },
+    { $setOnInsert: { shop_order_id: shopOrderId, status: "UNASSIGNED" } },
+    { upsert: true }
+  );
+
+/** Chuyển trạng thái có điều kiện: tránh ghi đè khi đơn vừa bị huỷ ở nơi khác */
+const moveStatus = async (shopOrder, nextStatus) => {
+  if (!canTransition(shopOrder.status, nextStatus)) {
+    throw new ApiError(400, "Không thể thực hiện thao tác ở trạng thái hiện tại của đơn hàng");
+  }
+  const updated = await ShopOrder.findOneAndUpdate(
+    { _id: shopOrder._id, status: shopOrder.status },
+    { status: nextStatus },
+    { new: true }
+  );
+  if (!updated) {
+    throw new ApiError(409, "Đơn hàng vừa được cập nhật, vui lòng tải lại trang");
+  }
+  return updated;
 };
 
 /**
@@ -80,26 +113,15 @@ const getShopOrderOwned = async (userId, shopOrderId) => {
 const confirmOrder = async (userId, shopOrderId) => {
   const shopOrder = await getShopOrderOwned(userId, shopOrderId);
 
-  if (!canTransition(shopOrder.status, "CONFIRMED")) {
-    throw new ApiError(
-      400,
-      `Cannot move from ${shopOrder.status} to CONFIRMED`
-    );
+  // Đơn VNPAY phải thanh toán thành công trước khi cửa hàng được xác nhận
+  if (shopOrder.payment_method === "VNPAY" && shopOrder.payment_status !== "PAID") {
+    throw new ApiError(400, "Đơn hàng chưa được thanh toán, cửa hàng chưa thể xác nhận");
   }
 
-  shopOrder.status = "CONFIRMED";
-  await shopOrder.save();
-
+  const updated = await moveStatus(shopOrder, "CONFIRMED");
   // Tạo Shipment ngay khi Shop xác nhận đơn để Shipper nhìn thấy và nhận đơn ngay
-  const existing = await Shipment.findOne({ shop_order_id: shopOrder._id });
-  if (!existing) {
-    await Shipment.create({
-      shop_order_id: shopOrder._id,
-      status: "UNASSIGNED",
-    });
-  }
-
-  return shopOrder;
+  await ensureShipment(updated._id);
+  return updated;
 };
 
 /**
@@ -107,121 +129,73 @@ const confirmOrder = async (userId, shopOrderId) => {
  */
 const startPreparing = async (userId, shopOrderId) => {
   const shopOrder = await getShopOrderOwned(userId, shopOrderId);
-
-  if (!canTransition(shopOrder.status, "PREPARING")) {
-    throw new ApiError(
-      400,
-      `Cannot move from ${shopOrder.status} to PREPARING`
-    );
-  }
-
-  shopOrder.status = "PREPARING";
-  await shopOrder.save();
-
-  // Đảm bảo Shipment luôn tồn tại để tài xế nhận và di chuyển tới quán
-  const existing = await Shipment.findOne({ shop_order_id: shopOrder._id });
-  if (!existing) {
-    await Shipment.create({
-      shop_order_id: shopOrder._id,
-      status: "UNASSIGNED",
-    });
-  }
-
-  return shopOrder;
+  const updated = await moveStatus(shopOrder, "PREPARING");
+  await ensureShipment(updated._id);
+  return updated;
 };
 
 /**
- * Chuyển trạng thái PREPARING -> HANDED_TO_SHIPPER, đồng thời tạo Shipment.
+ * Quán báo món đã xong: đơn vẫn ở PREPARING, tài xế thấy thông báo đến lấy.
+ */
+const markReady = async (userId, shopOrderId) => {
+  const shopOrder = await getShopOrderOwned(userId, shopOrderId);
+  const updated = await ShopOrder.findOneAndUpdate(
+    { _id: shopOrder._id, status: "PREPARING" },
+    { ready_at: shopOrder.ready_at || new Date() },
+    { new: true }
+  );
+  if (!updated) {
+    throw new ApiError(400, "Chỉ báo món xong khi đơn đang được chuẩn bị");
+  }
+  await ensureShipment(updated._id);
+  return updated;
+};
+
+/**
+ * Chuyển trạng thái PREPARING -> HANDED_TO_SHIPPER. Chỉ bàn giao được khi đã có tài xế nhận đơn.
  */
 const handToShipper = async (userId, shopOrderId) => {
   const shopOrder = await getShopOrderOwned(userId, shopOrderId);
-
   if (!canTransition(shopOrder.status, "HANDED_TO_SHIPPER")) {
-    throw new ApiError(
-      400,
-      `Cannot move from ${shopOrder.status} to HANDED_TO_SHIPPER`
-    );
+    throw new ApiError(400, "Không thể thực hiện thao tác ở trạng thái hiện tại của đơn hàng");
   }
-
-  const session = await mongoose.startSession();
-  try {
-    await session.withTransaction(async () => {
-      shopOrder.status = "HANDED_TO_SHIPPER";
-      await shopOrder.save({ session });
-
-      // Tạo Shipment nếu chưa có (unassigned - chờ Shipper nhận)
-      const existing = await Shipment.findOne({ shop_order_id: shopOrder._id }).session(
-        session
-      );
-      if (!existing) {
-        await Shipment.create(
-          [
-            {
-              shop_order_id: shopOrder._id,
-              status: "UNASSIGNED",
-            },
-          ],
-          { session }
-        );
-      }
-    });
-  } finally {
-    await session.endSession();
+  const claimed = await Shipment.exists({ shop_order_id: shopOrder._id, status: "ASSIGNED" });
+  if (!claimed) {
+    throw new ApiError(400, "Chưa có tài xế nhận đơn. Hãy báo \"Món đã xong\" và chờ tài xế.");
   }
-
-  return shopOrder;
+  const updated = await moveStatus(shopOrder, "HANDED_TO_SHIPPER");
+  if (!updated.ready_at) {
+    updated.ready_at = new Date();
+    await updated.save();
+  }
+  return updated;
 };
 
 /**
- * Seller hủy ShopOrder - chỉ được trước khi bàn giao Shipper.
- * Giải phóng reserved_quantity nếu đơn chưa PAID... nhưng lưu ý:
- * ở giai đoạn này Order đã PAID (vì ShopOrder chỉ đến CONFIRMED sau khi payment thành công),
- * nên stock đã bị trừ thật (commitStock ở Phase 6), KHÔNG còn reserved_quantity để giải phóng.
- * Việc hoàn lại stock cho trường hợp này cần cộng lại vào `stock` (hoàn kho), không phải release reserved.
+ * Seller hủy đơn - chỉ được trước khi bàn giao Shipper.
+ * Hoàn kho, hoàn lượt voucher, đóng đơn cha và đưa đơn đã trả tiền online vào hàng chờ hoàn tiền.
  */
 const cancelByShop = async (userId, shopOrderId, reason) => {
   const shopOrder = await getShopOrderOwned(userId, shopOrderId);
 
   if (!canTransition(shopOrder.status, "CANCELLED")) {
-    throw new ApiError(
-      400,
-      `Cannot cancel ShopOrder at status ${shopOrder.status}`
-    );
+    throw new ApiError(400, "Đơn đã bàn giao hoặc đã kết thúc, không thể hủy");
   }
-
-  const items = await OrderItem.find({ shop_order_id: shopOrder._id });
 
   const session = await mongoose.startSession();
   try {
-    await session.withTransaction(async () => {
-      // Hoàn kho: vì thời điểm này stock đã bị trừ thật ở Phase 6 (commitStock),
-      // nên seller hủy đơn nghĩa là phải cộng trả lại vào stock.
-      const { ProductVariant } = require("../models");
-      for (const item of items) {
-        await ProductVariant.findOneAndUpdate(
-          { _id: item.variant_id },
-          { $inc: { stock: item.quantity } },
-          { session }
-        );
-      }
-
-      shopOrder.status = "CANCELLED";
-      shopOrder.cancel_reason = reason;
-      await shopOrder.save({ session });
-
-      // Cập nhật trạng thái Shipment tương ứng sang CANCELLED
-      // Giúp gỡ đơn khỏi danh sách chờ nhận của Shipper, đồng thời thông báo cho Shipper đã nhận đơn biết
-      await Shipment.findOneAndUpdate(
-        { shop_order_id: shopOrder._id },
-        { status: "CANCELLED" },
-        { session }
-      );
-    });
+    await session.withTransaction(() =>
+      closeOrder(shopOrder.order_id, {
+        session,
+        allowedStatuses: ["PENDING_PAYMENT", "CONFIRMED", "PREPARING"],
+        reason,
+      })
+    );
   } finally {
     await session.endSession();
   }
 
-  return shopOrder;
+  return ShopOrder.findById(shopOrder._id);
 };
 
 module.exports = {
@@ -229,6 +203,7 @@ module.exports = {
   getShopOrderOwned,
   confirmOrder,
   startPreparing,
+  markReady,
   handToShipper,
   cancelByShop,
 };

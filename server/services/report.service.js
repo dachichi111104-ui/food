@@ -1,11 +1,25 @@
-const { Report, ShopOrder, Shipment, User, Shop } = require("../models");
+const { Report, ShopOrder, Shipment, User, Shop, Order } = require("../models");
 const ApiError = require("../utils/ApiError");
 
 const createReport = async (userId, payload) => {
   const { shop_order_id, target_type = "shop", reason, description, images = [] } = payload;
 
+  const proofs = Array.isArray(images) ? images : [];
+  const validProof = (img) =>
+    typeof img === "string" && img.length <= 1.8 * 1024 * 1024 && /^(data:image\/|https?:\/\/)/.test(img);
+  if (proofs.length > 4 || !proofs.every(validProof)) {
+    throw new ApiError(400, "Chỉ gửi tối đa 4 ảnh minh chứng, mỗi ảnh dưới 1.3MB");
+  }
+
   let shipper_id = null;
   if (shop_order_id) {
+    const shopOrder = await ShopOrder.findById(shop_order_id);
+    const ownedOrder = shopOrder
+      ? await Order.findOne({ _id: shopOrder.order_id, user_id: userId })
+      : null;
+    if (!ownedOrder) {
+      throw new ApiError(403, "Đơn hàng này không thuộc về tài khoản của bạn");
+    }
     const shipment = await Shipment.findOne({ shop_order_id });
     if (shipment) shipper_id = shipment.shipper_id;
   }
@@ -17,7 +31,7 @@ const createReport = async (userId, payload) => {
     shipper_id,
     reason,
     description,
-    images: Array.isArray(images) ? images : [],
+    images: proofs,
   });
 
   return report;
@@ -58,6 +72,13 @@ const listReports = async ({ status, page = 1, limit = 20 }) => {
       user_phone: user.phone || "",
       shipper_name: shipper.name || "Tài xế Shipper",
       shop_name: shop.name || "Quán ăn",
+      order_id: shopOrder.order_id || null,
+      order_status: shopOrder.status || null,
+      payment_method: shopOrder.payment_method || null,
+      payment_status: shopOrder.payment_status || null,
+      order_total: shopOrder._id
+        ? Math.max(0, shopOrder.subtotal_amount + shopOrder.shipping_fee - (shopOrder.discount_amount || 0))
+        : null,
     };
   });
 

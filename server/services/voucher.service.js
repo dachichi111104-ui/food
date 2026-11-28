@@ -15,7 +15,8 @@ const listPublicVouchers = async (shopId) => {
     filter.shop_id = null;
   }
 
-  return await Voucher.find(filter).sort({ discount_value: -1 });
+  const vouchers = await Voucher.find(filter).sort({ discount_value: -1 });
+  return vouchers.filter((v) => v.usage_limit == null || v.used_count < v.usage_limit);
 };
 
 const applyVoucher = async ({ code, order_subtotal, shop_id }) => {
@@ -30,10 +31,10 @@ const applyVoucher = async ({ code, order_subtotal, shop_id }) => {
   if (voucher.valid_to && now > voucher.valid_to) {
     throw new ApiError(400, "Mã ưu đãi đã hết hạn sử dụng");
   }
-  if (voucher.usage_limit !== null && voucher.used_count >= voucher.usage_limit) {
+  if (voucher.usage_limit != null && voucher.used_count >= voucher.usage_limit) {
     throw new ApiError(400, "Mã ưu đãi đã hết lượt sử dụng");
   }
-  if (voucher.shop_id && shop_id && voucher.shop_id.toString() !== shop_id.toString()) {
+  if (voucher.shop_id && String(voucher.shop_id) !== String(shop_id || "")) {
     throw new ApiError(400, "Mã ưu đãi không áp dụng cho quán ăn này");
   }
   if (voucher.min_order_amount && order_subtotal < voucher.min_order_amount) {
@@ -67,12 +68,47 @@ const applyVoucher = async ({ code, order_subtotal, shop_id }) => {
   };
 };
 
-const createVoucher = async (data) => {
-  const existing = await Voucher.findOne({ code: data.code.trim().toUpperCase() });
+const createVoucher = async (data = {}) => {
+  const code = String(data.code || "").trim().toUpperCase();
+  const discount_value = Number(data.discount_value);
+  const min_order_amount = Number(data.min_order_amount || 0);
+  const max_discount_amount = data.max_discount_amount ? Number(data.max_discount_amount) : null;
+  const usage_limit = data.usage_limit ? Number(data.usage_limit) : null;
+  const valid_from = new Date(data.valid_from);
+  const valid_to = new Date(data.valid_to);
+
+  if (!/^[A-Z0-9_-]{3,20}$/.test(code)) {
+    throw new ApiError(400, "Mã voucher gồm 3-20 ký tự chữ không dấu hoặc số");
+  }
+  if (!["PERCENT", "FIXED"].includes(data.discount_type)) {
+    throw new ApiError(400, "Loại giảm giá không hợp lệ");
+  }
+  if (!(discount_value > 0) || (data.discount_type === "PERCENT" && discount_value > 100)) {
+    throw new ApiError(400, "Giá trị giảm không hợp lệ (phần trăm tối đa 100)");
+  }
+  if (!(min_order_amount >= 0) || (max_discount_amount !== null && !(max_discount_amount > 0))) {
+    throw new ApiError(400, "Số tiền tối thiểu / giảm tối đa không hợp lệ");
+  }
+  if (usage_limit !== null && !(Number.isInteger(usage_limit) && usage_limit > 0)) {
+    throw new ApiError(400, "Giới hạn lượt dùng phải là số nguyên dương");
+  }
+  if (Number.isNaN(valid_from.getTime()) || Number.isNaN(valid_to.getTime()) || valid_to <= valid_from) {
+    throw new ApiError(400, "Thời gian kết thúc phải sau thời gian bắt đầu");
+  }
+
+  const existing = await Voucher.findOne({ code });
   if (existing) throw new ApiError(409, "Mã voucher đã tồn tại");
+
   return await Voucher.create({
-    ...data,
-    code: data.code.trim().toUpperCase(),
+    code,
+    shop_id: data.shop_id || null,
+    discount_type: data.discount_type,
+    discount_value,
+    min_order_amount,
+    max_discount_amount,
+    usage_limit,
+    valid_from,
+    valid_to,
   });
 };
 

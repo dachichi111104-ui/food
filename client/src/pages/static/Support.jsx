@@ -1,40 +1,46 @@
 import { useState } from "react";
-import { Search, ShoppingBag, CreditCard, Package, UserCircle, ChevronDown, Mail, Phone } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { useAuth } from "../../context/AuthContext";
+import { Search, ShoppingBag, CreditCard, Package, UserCircle, ChevronDown, Mail, Phone, MessageCircle } from "lucide-react";
 
 const FAQ_SECTIONS = [
   {
     category: "Đặt món",
     Icon: ShoppingBag,
     items: [
-      { q: "Làm sao để đặt món trên FoodGo?", a: "Chọn quán ăn bạn muốn, thêm món vào giỏ hàng, sau đó vào giỏ hàng để tiến hành thanh toán. Bạn có thể đặt món từ nhiều quán khác nhau trong cùng một lần." },
-      { q: "Tôi có thể đặt từ nhiều quán cùng lúc không?", a: "Có! FoodGo hỗ trợ đặt món từ nhiều quán trong một đơn hàng. Hệ thống sẽ tách thành các đơn nhỏ cho từng quán và giao riêng." },
-      { q: "Tôi có thể hủy đơn hàng không?", a: "Bạn có thể hủy đơn khi đơn còn ở trạng thái \"Chờ thanh toán\". Sau khi quán đã bắt đầu chuẩn bị món, việc hủy đơn cần liên hệ hỗ trợ." },
+      { q: "Làm sao để đặt món trên FoodGo?", a: "Chọn quán ăn bạn muốn, thêm món vào giỏ hàng, sau đó vào giỏ hàng, chọn món của một quán và tiến hành thanh toán với địa chỉ giao hàng của bạn." },
+      { q: "Tôi có thể đặt từ nhiều quán cùng lúc không?", a: "Không. Mỗi đơn hàng chỉ gồm món của 1 quán. Giỏ hàng vẫn lưu được món của nhiều quán, nhưng bạn đặt và thanh toán từng quán một, mỗi quán là một đơn riêng với phí giao riêng." },
+      { q: "Tôi có thể ghi chú cho món ăn hoặc tài xế không?", a: "Có. Bạn ghi chú cho từng món khi thêm vào giỏ (ví dụ ít cay, không hành) và ghi lưu ý cho tài xế ở bước thanh toán." },
+      { q: "Tôi có thể hủy đơn hàng không?", a: "Bạn có thể hủy đơn khi đơn đang \"Chờ thanh toán\" hoặc \"Đã xác nhận\". Khi quán đã bắt đầu chuẩn bị món thì không hủy trực tiếp được, hãy liên hệ hỗ trợ." },
     ],
   },
   {
     category: "Thanh toán",
     Icon: CreditCard,
     items: [
-      { q: "FoodGo hỗ trợ phương thức thanh toán nào?", a: "Hiện tại FoodGo hỗ trợ thanh toán qua VNPay — bao gồm thẻ ATM nội địa, thẻ quốc tế Visa/Mastercard và các ví điện tử liên kết." },
-      { q: "Thanh toán trên FoodGo có an toàn không?", a: "Hoàn toàn an toàn. Mọi giao dịch đều được xử lý qua VNPay với chuẩn bảo mật PCI DSS. FoodGo không lưu trữ thông tin thẻ của bạn." },
-      { q: "Tôi có được hoàn tiền khi đơn bị hủy không?", a: "Nếu đơn hàng bị hủy sau khi đã thanh toán, tiền sẽ được hoàn trả về nguồn thanh toán ban đầu trong 3–7 ngày làm việc." },
+      { q: "FoodGo hỗ trợ phương thức thanh toán nào?", a: "FoodGo hỗ trợ thanh toán khi nhận hàng (COD) và thanh toán trực tuyến qua VNPay (hiện chạy ở môi trường thử nghiệm Sandbox)." },
+      { q: "Phí giao hàng được tính như thế nào?", a: "Khi quán và địa chỉ của bạn đều đã ghim vị trí trên bản đồ: 12.000đ cho 2km đầu, thêm 3.000đ cho mỗi km tiếp theo, phạm vi giao tối đa 30km. Nếu chưa có vị trí, phí giao cố định là 15.000đ." },
+      { q: "Đơn VNPay chưa thanh toán thì sao?", a: "Bạn có thể bấm \"Thanh toán lại\" trong lịch sử đơn hàng. Đơn không được thanh toán trong 24 giờ sẽ tự động hủy." },
+      { q: "Tôi có được hoàn tiền khi đơn bị hủy không?", a: "Đơn đã thanh toán trực tuyến mà bị hủy sẽ chuyển sang trạng thái \"Đang hoàn tiền\". Quản trị viên xử lý hoàn tiền thủ công, thường trong 3–7 ngày làm việc." },
     ],
   },
   {
     category: "Đơn hàng & Giao hàng",
     Icon: Package,
     items: [
-      { q: "Thời gian giao hàng thường là bao lâu?", a: "Tùy thuộc vào khoảng cách và tình trạng của quán, thông thường từ 20–45 phút. Bạn có thể theo dõi trạng thái đơn hàng trong mục \"Đơn hàng của tôi\"." },
-      { q: "Tôi nhận được món không đúng như đã đặt, phải làm sao?", a: "Vào mục \"Đơn hàng\" của bạn, chọn đơn liên quan và gửi khiếu nại. Đội ngũ hỗ trợ sẽ xem xét và phản hồi trong vòng 24 giờ." },
-      { q: "Làm sao để theo dõi đơn hàng?", a: "Sau khi đặt hàng thành công, vào mục \"Đơn hàng\" để xem trạng thái thời gian thực: Xác nhận → Chuẩn bị → Đang giao → Đã giao." },
+      { q: "Đơn hàng được xử lý theo trình tự nào?", a: "Đặt đơn xong, quán và tài xế cùng thấy đơn. Tài xế nhận đơn rồi tới quán trong lúc quán làm món. Quán báo \"Món đã xong\", bàn giao cho tài xế; tài xế xác nhận đã lấy hàng, giao tới bạn và xác nhận giao thành công." },
+      { q: "Làm sao để theo dõi đơn hàng?", a: "Vào \"Đơn hàng của tôi\" và mở đơn: bạn thấy trạng thái (Đã xác nhận → Chuẩn bị → Đang giao → Hoàn tất), thông tin tài xế và bản đồ giao hàng. Trang tự cập nhật." },
+      { q: "Vì sao tôi chưa thấy tài xế trên bản đồ?", a: "Vị trí tài xế chỉ hiện sau khi tài xế nhận đơn và bật chia sẻ vị trí trên điện thoại của họ." },
+      { q: "Tôi nhận được món không đúng như đã đặt, phải làm sao?", a: "Mở chi tiết đơn đã giao, bấm \"Khiếu nại / Phản ánh đơn này\", chọn lý do và gửi kèm ảnh minh chứng. Quản trị viên sẽ xem xét và xử lý." },
     ],
   },
   {
     category: "Tài khoản & Đối tác",
     Icon: UserCircle,
     items: [
-      { q: "Làm sao để đăng ký bán hàng trên FoodGo?", a: "Đăng ký tài khoản với vai trò \"Người bán\", sau đó tạo hồ sơ quán ăn. Đội ngũ FoodGo sẽ xét duyệt trong vòng 1–2 ngày làm việc." },
-      { q: "Tôi quên mật khẩu, làm sao để lấy lại?", a: "Hiện tại bạn có thể liên hệ hỗ trợ qua email support@foodgo.vn để được hỗ trợ đặt lại mật khẩu." },
+      { q: "Làm sao để đăng ký bán hàng trên FoodGo?", a: "Đăng ký tài khoản với vai trò \"Người bán\", tạo hồ sơ quán ăn và ghim vị trí quán trên bản đồ. Quản trị viên sẽ duyệt hồ sơ trước khi quán mở bán." },
+      { q: "Làm sao để làm tài xế giao hàng?", a: "Đăng ký tài khoản với vai trò \"Tài xế\", sau đó nhận đơn tại trang Đơn giao hàng." },
+      { q: "Tôi quên mật khẩu, làm sao để lấy lại?", a: "Bấm \"Quên mật khẩu\" ở trang đăng nhập, nhập email và làm theo liên kết được gửi tới hộp thư (hiệu lực 15 phút)." },
     ],
   },
 ];
@@ -55,7 +61,7 @@ const AccordionItem = ({ item, isOpen, onToggle }) => (
         transition: "transform 0.25s ease", flexShrink: 0,
       }} />
     </button>
-    <div style={{ maxHeight: isOpen ? 300 : 0, overflow: "hidden", transition: "max-height 0.3s ease" }}>
+    <div style={{ maxHeight: isOpen ? 400 : 0, overflow: "hidden", transition: "max-height 0.3s ease" }}>
       <div style={{ padding: "4px 24px 20px", fontSize: 14.5, lineHeight: 1.75, color: "var(--color-muted)" }}>
         {item.a}
       </div>
@@ -67,6 +73,13 @@ const Support = () => {
   const [activeSection, setActiveSection] = useState(0);
   const [openIndex, setOpenIndex] = useState(0);
   const [searchQ, setSearchQ] = useState("");
+  const { user } = useAuth();
+  const navigate = useNavigate();
+
+  const openSupportChat = () => {
+    if (!user) navigate("/login");
+    else window.dispatchEvent(new Event("foodgo:open-live-chat"));
+  };
 
   const currentSection = FAQ_SECTIONS[activeSection];
   const filteredItems = searchQ
@@ -109,11 +122,11 @@ const Support = () => {
       {/* Content */}
       <section style={{ background: "var(--color-bg)", padding: "48px 0 80px" }}>
         <div className="container">
-          <div style={{ display: "grid", gridTemplateColumns: searchQ ? "1fr" : "220px 1fr", gap: 32, alignItems: "start" }}>
+          <div className={searchQ ? "" : "layout-support"}>
 
             {/* Category sidebar */}
             {!searchQ && (
-              <div style={{ position: "sticky", top: 80 }}>
+              <div className="sticky-side">
                 <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                   {FAQ_SECTIONS.map((section, i) => (
                     <button
@@ -170,10 +183,14 @@ const Support = () => {
             </div>
             <h3 style={{ fontSize: 20, marginBottom: 8 }}>Vẫn cần trợ giúp?</h3>
             <p className="text-muted" style={{ marginBottom: 28, fontSize: 14.5 }}>
-              Đội ngũ FoodGo luôn sẵn sàng hỗ trợ bạn 24/7 — chúng tôi sẽ phản hồi trong vòng 1 giờ.
+              Nhắn trực tiếp cho Admin trong khung chat (chọn kênh "Admin Hỗ trợ") hoặc liên hệ qua email, điện thoại.
             </p>
             <div style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
-              <a href="mailto:support@foodgo.vn" className="btn btn-primary"
+              <button type="button" onClick={openSupportChat} className="btn btn-primary"
+                style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                <MessageCircle size={15} /> {user ? "Chat với Admin" : "Đăng nhập để chat"}
+              </button>
+              <a href="mailto:support@foodgo.vn" className="btn btn-outline"
                 style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                 <Mail size={15} /> support@foodgo.vn
               </a>

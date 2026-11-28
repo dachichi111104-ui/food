@@ -20,6 +20,12 @@ router.get(
   checkShopOwnership,
   productController.getMyShopProducts
 );
+router.get(
+  "/me/own/:id",
+  authenticate,
+  authorize("seller"),
+  productController.getMyProductDetail
+);
 router.post(
   "/",
   authenticate,
@@ -33,7 +39,6 @@ router.patch(
   "/:id",
   authenticate,
   authorize("seller"),
-  checkShopOwnership,
   upload.single("image"),
   productController.updateProduct
 );
@@ -41,7 +46,6 @@ router.delete(
   "/:id",
   authenticate,
   authorize("seller"),
-  checkShopOwnership,
   productController.deleteProduct
 );
 

@@ -19,7 +19,7 @@ const updateProduct = async (req, res, next) => {
     if (req.file) {
       data.image_url = req.file.path;
     }
-    const product = await productService.updateProduct(req.shop._id, req.params.id, data);
+    const product = await productService.updateProduct(req.user.id, req.params.id, data);
     res.status(200).json({ product });
   } catch (err) {
     next(err);
@@ -28,7 +28,7 @@ const updateProduct = async (req, res, next) => {
 
 const deleteProduct = async (req, res, next) => {
   try {
-    await productService.deleteProduct(req.shop._id, req.params.id);
+    await productService.deleteProduct(req.user.id, req.params.id);
     res.status(200).json({ message: "Product deactivated" });
   } catch (err) {
     next(err);
@@ -62,7 +62,17 @@ const getPublicProductDetail = async (req, res, next) => {
   }
 };
 
+const getMyProductDetail = async (req, res, next) => {
+  try {
+    const result = await productService.getMyProductDetail(req.user.id, req.params.id);
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
+  getMyProductDetail,
   createProduct,
   updateProduct,
   deleteProduct,

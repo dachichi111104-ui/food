@@ -15,6 +15,9 @@ const shopSchema = new mongoose.Schema(
     ward: { type: String, trim: true },
     street: { type: String, trim: true },
     house_number: { type: String, trim: true },
+    // Toạ độ quán trên bản đồ (dùng để vẽ đường đi và tính phí giao hàng)
+    latitude: { type: Number, min: -90, max: 90 },
+    longitude: { type: Number, min: -180, max: 180 },
     logo_url: { type: String },
     cover_url: { type: String },
     status: {

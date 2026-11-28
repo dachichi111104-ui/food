@@ -11,6 +11,7 @@ router.use(authenticate, authorize("seller"));
 router.get("/", shopOrderController.listMyShopOrders);
 router.patch("/:id/confirm", shopOrderController.confirmOrder);
 router.patch("/:id/prepare", shopOrderController.startPreparing);
+router.patch("/:id/ready", shopOrderController.markReady);
 router.patch("/:id/hand-to-shipper", shopOrderController.handToShipper);
 router.patch("/:id/cancel", cancelRules, shopOrderController.cancelByShop);
 

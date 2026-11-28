@@ -3,6 +3,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { listMyOrders, reorder } from "../../services/order.service";
 import { createPayment } from "../../services/payment.service";
 import { useCart } from "../../context/CartContext";
+import { statusOf, orderCode } from "../../utils/order";
+import usePolling from "../../hooks/usePolling";
 import {
   ClipboardList,
   ChevronRight,
@@ -15,19 +17,20 @@ import {
   RotateCcw,
 } from "lucide-react";
 
-const STATUS_CONFIG = {
-  PENDING_PAYMENT: { label: "Chờ thanh toán VNPay", badge: "badge-warning", Icon: Clock },
-  UNPAID_COD:      { label: "Chưa thanh toán (COD)", badge: "badge-warning", Icon: Clock },
-  PAID:            { label: "Đã thanh toán",         badge: "badge-success", Icon: CheckCircle2 },
-  CANCELLED:       { label: "Đã hủy",                 badge: "badge-danger",  Icon: XCircle },
-  COMPLETED:       { label: "Hoàn tất",                badge: "badge-success", Icon: CheckCircle2 },
+const PAGE_SIZE = 10;
+
+const STATUS_ICONS = {
+  PENDING_PAYMENT: Clock,
+  COMPLETED: CheckCircle2,
+  DELIVERED: CheckCircle2,
+  REFUNDED: CheckCircle2,
+  CANCELLED: XCircle,
 };
 
+/** Ưu tiên trạng thái xử lý của quán (đang chuẩn bị, đang giao...) */
 const getStatusConfig = (order) => {
-  if (order.status === "UNPAID_COD" || (order.payment_method === "COD" && order.status !== "CANCELLED" && order.status !== "COMPLETED")) {
-    return { label: "Chưa thanh toán (COD)", badge: "badge-warning", Icon: Clock };
-  }
-  return STATUS_CONFIG[order.status] || { label: order.status, badge: "", Icon: Package };
+  const status = order.shop_order_status || order.status;
+  return { ...statusOf(status), Icon: STATUS_ICONS[status] || Package };
 };
 
 const OrderHistory = () => {
@@ -35,12 +38,27 @@ const OrderHistory = () => {
   const { refreshCartCount } = useCart();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [total, setTotal] = useState(0);
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [error, setError] = useState("");
   const [payingOrderId, setPayingOrderId] = useState(null);
   const [reorderingOrderId, setReorderingOrderId] = useState(null);
 
+  const fetchOrders = () =>
+    listMyOrders({ limit })
+      .then((data) => {
+        setOrders(data.orders);
+        setTotal(data.total);
+        setError("");
+      })
+      .catch(() => setError("Không tải được lịch sử đơn hàng"))
+      .finally(() => setLoading(false));
+
   useEffect(() => {
-    listMyOrders().then((data) => setOrders(data.orders)).finally(() => setLoading(false));
-  }, []);
+    fetchOrders();
+  }, [limit]);
+
+  usePolling(fetchOrders, 20000);
 
   const handleRetryPayment = async (orderId) => {
     setPayingOrderId(orderId);
@@ -50,7 +68,7 @@ const OrderHistory = () => {
         window.location.href = res.paymentUrl;
       }
     } catch (err) {
-      alert(err.response?.data?.message || "Không thể kết nối đến cổng VNPay. Vui lòng thử lại!");
+      setError(err.response?.data?.message || "Không thể kết nối đến cổng VNPay. Vui lòng thử lại!");
       setPayingOrderId(null);
     }
   };
@@ -64,7 +82,7 @@ const OrderHistory = () => {
       await refreshCartCount();
       navigate("/cart");
     } catch (err) {
-      alert(err.response?.data?.message || "Không thể mua lại đơn này. Món ăn có thể đã hết hàng!");
+      setError(err.response?.data?.message || "Không thể mua lại đơn này. Món ăn có thể đã hết hàng!");
       setReorderingOrderId(null);
     }
   };
@@ -82,6 +100,8 @@ const OrderHistory = () => {
           <ClipboardList size={24} color="var(--color-primary)" />
           Lịch sử đơn hàng
         </h1>
+
+        {error && <div className="alert alert-error" style={{ marginBottom: 16 }}>{error}</div>}
 
         {orders.length === 0 ? (
           <div className="card card-body" style={{ padding: 64, textAlign: "center" }}>
@@ -114,7 +134,7 @@ const OrderHistory = () => {
                       </div>
                       <div>
                         <div style={{ fontWeight: 700, fontSize: 14.5, color: "var(--color-ink)", marginBottom: 3, display: "flex", alignItems: "center", gap: 8 }}>
-                          <span>Đơn #{order._id.slice(-8).toUpperCase()}</span>
+                          <span>{order.shop_name || "Đơn hàng"} · {orderCode(order._id)}</span>
                           <span className={`badge ${order.payment_method === "COD" ? "badge-gold" : "badge-outline"}`} style={{ fontSize: 10, padding: "2px 6px" }}>
                             {order.payment_method === "COD" ? "COD" : "VNPAY"}
                           </span>
@@ -191,6 +211,11 @@ const OrderHistory = () => {
                 </Link>
               );
             })}
+            {orders.length < total && (
+              <button className="btn btn-outline" onClick={() => setLimit((n) => n + PAGE_SIZE)} style={{ alignSelf: "center", marginTop: 8 }}>
+                Xem thêm đơn cũ hơn ({total - orders.length})
+              </button>
+            )}
           </div>
         )}
       </div>

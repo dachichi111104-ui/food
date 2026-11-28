@@ -120,7 +120,10 @@ const forgotPassword = async (email) => {
     </div>
   `;
 
-  await emailService.sendMail(user.email, "[FoodGo] Hướng dẫn đặt lại mật khẩu", html);
+  const sent = await emailService.sendMail(user.email, "[FoodGo] Hướng dẫn đặt lại mật khẩu", html);
+  if (!sent) {
+    throw new ApiError(502, "Hiện chưa gửi được email. Vui lòng thử lại sau hoặc liên hệ hỗ trợ.");
+  }
 
   return { message: "Đã gửi email hướng dẫn đặt lại mật khẩu. Vui lòng kiểm tra hộp thư của bạn." };
 };

@@ -40,6 +40,7 @@ import PaymentResult from "./pages/buyer/PaymentResult";
 import About from "./pages/static/About";
 import Support from "./pages/static/Support";
 import Terms from "./pages/static/Terms";
+import NotFound from "./pages/static/NotFound";
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || "123456789-dummy.apps.googleusercontent.com";
 
@@ -64,6 +65,7 @@ function App() {
                 <Route path="/about" element={<About />} />
                 <Route path="/support" element={<Support />} />
                 <Route path="/terms" element={<Terms />} />
+                <Route path="*" element={<NotFound />} />
 
                 {/* Profile */}
                 <Route element={<RoleRoute allowedRoles={["buyer", "seller", "admin", "shipper"]} />}>

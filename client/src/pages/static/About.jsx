@@ -76,13 +76,13 @@ const About = () => {
       {/* Stats */}
       <section style={{ background: "var(--color-white)", padding: "40px 0", borderBottom: "1px solid var(--color-border)" }}>
         <div className="container">
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 0 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 0 }}>
             {STATS.map((s, i) => (
               <div key={s.label} style={{
                 textAlign: "center", padding: "24px 20px",
                 borderRight: i < STATS.length - 1 ? "1px solid var(--color-border)" : "none",
               }}>
-                <div className="text-price" style={{ fontSize: 36 }}>{s.number}</div>
+                <div className="text-price" style={{ fontSize: "clamp(22px, 7vw, 36px)" }}>{s.number}</div>
                 <div className="text-muted" style={{ fontSize: 14, marginTop: 6 }}>{s.label}</div>
               </div>
             ))}
@@ -139,7 +139,7 @@ const About = () => {
               Những giá trị định hướng mọi quyết định của FoodGo.
             </p>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 20, maxWidth: 820, margin: "0 auto" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(300px, 100%), 1fr))", gap: 20, maxWidth: 820, margin: "0 auto" }}>
             {VALUES.map(({ Icon, title, desc }) => (
               <div key={title} className="card card-body scroll-reveal" style={{ display: "flex", gap: 16, alignItems: "flex-start" }}>
                 <div style={{

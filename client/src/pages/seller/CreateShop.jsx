@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { getMyShops, createShop, updateMyShop } from "../../services/shop.service";
 import DashboardLayout from "../../components/DashboardLayout";
-import { VIETNAM_LOCATIONS } from "../../data/vietnamLocations";
+import AddressFields, { joinAddress } from "../../components/AddressFields";
 import {
   Store,
   MapPin,
@@ -40,6 +40,12 @@ const STATUS_CONFIG = {
     Icon: XCircle,
     desc: "Hồ sơ chưa đạt yêu cầu. Bạn có thể bấm 'Cập nhật & Gửi lại' để chỉnh sửa và yêu cầu duyệt lại.",
   },
+  hidden: {
+    label: "Đã ẩn",
+    badge: "badge-warning",
+    Icon: XCircle,
+    desc: "Quán đang bị Quản trị viên ẩn khỏi trang người mua.",
+  },
   suspended: {
     label: "Tạm khóa",
     badge: "badge-danger",
@@ -57,6 +63,8 @@ const DEFAULT_FORM = {
   street: "Nguyễn Huệ",
   house_number: "",
   address: "Nguyễn Huệ, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh",
+  latitude: null,
+  longitude: null,
 };
 
 const CreateShop = () => {
@@ -84,17 +92,6 @@ const CreateShop = () => {
   const logoInputRef = useRef(null);
   const coverInputRef = useRef(null);
 
-  // Dependent dropdowns calculation
-  const currentCityObj =
-    VIETNAM_LOCATIONS.find((c) => c.city === form.city) || VIETNAM_LOCATIONS[0];
-  const currentDistrictObj =
-    currentCityObj.districts.find((d) => d.name === form.district) ||
-    currentCityObj.districts[0];
-
-  const availableDistricts = currentCityObj.districts;
-  const availableWards = currentDistrictObj.wards;
-  const availableStreets = currentDistrictObj.streets;
-
   const fetchShops = async () => {
     setLoading(true);
     try {
@@ -121,70 +118,7 @@ const CreateShop = () => {
     }
   }, [searchParams]);
 
-  const handleCityChange = (newCity) => {
-    const cityObj =
-      VIETNAM_LOCATIONS.find((c) => c.city === newCity) || VIETNAM_LOCATIONS[0];
-    const defaultDist = cityObj.districts[0];
-    const defaultWard = defaultDist.wards[0];
-    const defaultStreet = defaultDist.streets[0];
-
-    const updated = {
-      ...form,
-      city: newCity,
-      district: defaultDist.name,
-      ward: defaultWard,
-      street: defaultStreet,
-    };
-    updated.address = [
-      updated.house_number,
-      updated.street,
-      updated.ward,
-      updated.district,
-      updated.city,
-    ]
-      .filter(Boolean)
-      .join(", ");
-    setForm(updated);
-  };
-
-  const handleDistrictChange = (newDist) => {
-    const distObj =
-      currentCityObj.districts.find((d) => d.name === newDist) ||
-      currentCityObj.districts[0];
-    const defaultWard = distObj.wards[0];
-    const defaultStreet = distObj.streets[0];
-
-    const updated = {
-      ...form,
-      district: newDist,
-      ward: defaultWard,
-      street: defaultStreet,
-    };
-    updated.address = [
-      updated.house_number,
-      updated.street,
-      updated.ward,
-      updated.district,
-      updated.city,
-    ]
-      .filter(Boolean)
-      .join(", ");
-    setForm(updated);
-  };
-
-  const handleFieldChange = (field, val) => {
-    const updated = { ...form, [field]: val };
-    updated.address = [
-      updated.house_number,
-      updated.street,
-      updated.ward,
-      updated.district,
-      updated.city,
-    ]
-      .filter(Boolean)
-      .join(", ");
-    setForm(updated);
-  };
+  const handleAddressChange = (next) => setForm({ ...next, address: joinAddress(next) });
 
   const handleLogoChange = (e) => {
     const file = e.target.files?.[0];
@@ -217,11 +151,13 @@ const CreateShop = () => {
       name: shop.name || "",
       description: shop.description || "",
       city: shop.city || "TP. Hồ Chí Minh",
-      district: shop.district || "Quận 1",
-      ward: shop.ward || "Phường Bến Nghé",
-      street: shop.street || "Nguyễn Huệ",
+      district: shop.district || "",
+      ward: shop.ward || "",
+      street: shop.street || "",
       house_number: shop.house_number || "",
       address: shop.address || "",
+      latitude: shop.latitude ?? null,
+      longitude: shop.longitude ?? null,
     });
     setLogoFile(null);
     setLogoPreview(shop.logo_url || null);
@@ -247,6 +183,10 @@ const CreateShop = () => {
     fd.append("ward", form.ward);
     fd.append("street", form.street);
     fd.append("house_number", form.house_number || "");
+    if (form.latitude != null && form.longitude != null) {
+      fd.append("latitude", form.latitude);
+      fd.append("longitude", form.longitude);
+    }
     if (logoFile) fd.append("logo", logoFile);
     if (coverFile) fd.append("cover", coverFile);
     return fd;
@@ -411,7 +351,7 @@ const CreateShop = () => {
 
       {/* ── Shop Cards Grid ── */}
       {!loading && filteredShops.length > 0 && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))", gap: 20 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(340px, 100%), 1fr))", gap: 20 }}>
           {filteredShops.map((s) => {
             const cfg = STATUS_CONFIG[s.status] || {
               label: s.status,
@@ -515,6 +455,12 @@ const CreateShop = () => {
                     </div>
                   </div>
 
+                  {s.latitude == null && (
+                    <div className="alert alert-warning" style={{ fontSize: 12, marginBottom: 10 }}>
+                      Chưa ghim vị trí trên bản đồ. Bấm "Sửa thông tin" để ghim, giúp khách xem đường đi và tính phí giao theo km.
+                    </div>
+                  )}
+
                   {s.description && (
                     <p
                       style={{
@@ -584,7 +530,7 @@ const CreateShop = () => {
                     {s.status === "approved" && (
                       <>
                         <button
-                          onClick={() => navigate(`/seller/products`)}
+                          onClick={() => navigate(`/seller/products?shop_id=${s._id}`)}
                           className="btn btn-primary btn-sm"
                           style={{ display: "inline-flex", alignItems: "center", gap: 5, flex: 1, justifyContent: "center" }}
                         >
@@ -759,83 +705,7 @@ const CreateShop = () => {
               <hr className="divider-dashed" style={{ margin: "4px 0" }} />
               <div style={{ fontWeight: 700, fontSize: 14 }}>Địa chỉ kinh doanh quán ăn</div>
 
-              {/* Tỉnh / Huyện */}
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
-                <div className="field">
-                  <label>Tỉnh / Thành phố *</label>
-                  <select
-                    className="input"
-                    value={form.city}
-                    onChange={(e) => handleCityChange(e.target.value)}
-                  >
-                    {VIETNAM_LOCATIONS.map((c) => (
-                      <option key={c.city} value={c.city}>
-                        {c.city}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label>Quận / Huyện *</label>
-                  <select
-                    className="input"
-                    value={form.district}
-                    onChange={(e) => handleDistrictChange(e.target.value)}
-                  >
-                    {availableDistricts.map((d) => (
-                      <option key={d.name} value={d.name}>
-                        {d.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Phường / Đường */}
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
-                <div className="field">
-                  <label>Phường / Xã *</label>
-                  <select
-                    className="input"
-                    value={form.ward}
-                    onChange={(e) => handleFieldChange("ward", e.target.value)}
-                  >
-                    {availableWards.map((w) => (
-                      <option key={w} value={w}>
-                        {w}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label>Tên đường *</label>
-                  <select
-                    className="input"
-                    value={form.street}
-                    onChange={(e) => handleFieldChange("street", e.target.value)}
-                  >
-                    {availableStreets.map((st) => (
-                      <option key={st} value={st}>
-                        {st}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Số nhà */}
-              <div className="field">
-                <label>Số nhà / Chi tiết địa chỉ *</label>
-                <input
-                  className="input"
-                  placeholder="VD: Số 123 hoặc Tòa nhà Vincom"
-                  value={form.house_number}
-                  onChange={(e) => handleFieldChange("house_number", e.target.value)}
-                  required
-                />
-              </div>
+              <AddressFields value={form} onChange={handleAddressChange} mapTitle="Ghim vị trí quán" />
 
               {/* Address Preview Box */}
               <div className="field">

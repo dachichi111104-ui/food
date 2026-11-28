@@ -103,8 +103,8 @@ const Footer = () => (
         <div>
           <p className="footer-heading">Đối tác & Pháp lý</p>
           <div className="footer-links">
-            <Link to="/register">Đăng ký bán hàng</Link>
-            <Link to="/register">Đăng ký làm tài xế</Link>
+            <Link to="/register?role=seller">Đăng ký bán hàng</Link>
+            <Link to="/register?role=shipper">Đăng ký làm tài xế</Link>
             <Link to="/terms">Điều khoản sử dụng</Link>
             <Link to="/terms">Chính sách bảo mật</Link>
           </div>

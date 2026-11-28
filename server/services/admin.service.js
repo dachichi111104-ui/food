@@ -2,7 +2,7 @@ const { Shop, Category, ShopOrder, Order, OrderItem, User } = require("../models
 const { canTransition } = require("../utils/orderStateMachine");
 const ApiError = require("../utils/ApiError");
 
-const listShopsForReview = async ({ status, page = 1, limit = 10 }) => {
+const listShopsForReview = async ({ status, page = 1, limit = 200 }) => {
   const filter = {};
   if (status) filter.status = status;
 
@@ -48,17 +48,42 @@ const deleteCategory = async (categoryId) => {
 /**
  * Admin xem toàn bộ Order trong hệ thống (giám sát), không giới hạn theo user.
  */
-const listAllOrders = async ({ status, page = 1, limit = 10 }) => {
+const listAllOrders = async ({ status, page = 1, limit = 100 }) => {
   const filter = {};
-  if (status) filter.status = status;
+  if (status === "REFUND") {
+    // Các đơn đang chờ hoàn tiền
+    const pending = await ShopOrder.distinct("order_id", { status: "REFUNDING" });
+    filter._id = { $in: pending };
+  } else if (status) {
+    filter.status = status;
+  }
 
+  const safePage = Math.max(Number(page) || 1, 1);
+  const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 200);
   const orders = await Order.find(filter)
     .sort({ createdAt: -1 })
-    .skip((page - 1) * limit)
-    .limit(Number(limit));
+    .skip((safePage - 1) * safeLimit)
+    .limit(safeLimit)
+    .lean();
+
+  const shopOrders = await ShopOrder.find({ order_id: { $in: orders.map((o) => o._id) } }).lean();
+  const shops = await Shop.find({ _id: { $in: shopOrders.map((so) => so.shop_id) } }, { name: 1 }).lean();
+  const users = await User.find({ _id: { $in: orders.map((o) => o.user_id) } }, { name: 1 }).lean();
+
+  const enriched = orders.map((o) => {
+    const so = shopOrders.find((x) => String(x.order_id) === String(o._id));
+    return {
+      ...o,
+      buyer_name: users.find((u) => String(u._id) === String(o.user_id))?.name || "",
+      shop_name: (so && shops.find((s) => String(s._id) === String(so.shop_id))?.name) || "",
+      shop_order: so
+        ? { id: so._id, status: so.status, payment_status: so.payment_status, cancel_reason: so.cancel_reason }
+        : null,
+    };
+  });
 
   const total = await Order.countDocuments(filter);
-  return { orders, total, page: Number(page), limit: Number(limit) };
+  return { orders: enriched, total, page: safePage, limit: safeLimit };
 };
 
 /**
@@ -87,7 +112,9 @@ const markRefunded = async (shopOrderId, note) => {
 
   shopOrder.status = "REFUNDED";
   shopOrder.cancel_reason = note; // tái dùng field này để lưu ghi chú hoàn tiền
+  shopOrder.payment_status = "REFUNDED";
   await shopOrder.save();
+  await Order.findByIdAndUpdate(shopOrder.order_id, { payment_status: "REFUNDED" });
   return shopOrder;
 };
 
@@ -138,7 +165,11 @@ const getStats = async () => {
   });
 
   // 3. Top 5 sản phẩm bán chạy nhất
+  const soldShopOrderIds = await ShopOrder.distinct("_id", {
+    status: { $in: ["CONFIRMED", "PREPARING", "HANDED_TO_SHIPPER", "DELIVERED", "COMPLETED"] },
+  });
   const topProducts = await OrderItem.aggregate([
+    { $match: { shop_order_id: { $in: soldShopOrderIds } } },
     {
       $group: {
         _id: "$product_name_snapshot",
@@ -150,10 +181,11 @@ const getStats = async () => {
     { $limit: 5 },
   ]);
 
-  // 4. Doanh thu 7 ngày gần nhất
-  const sevenDaysAgo = new Date();
-  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
-  sevenDaysAgo.setHours(0, 0, 0, 0);
+  // 4. Doanh thu 7 ngày gần nhất (tính theo giờ Việt Nam, GMT+7)
+  const VN_OFFSET = 7 * 60 * 60 * 1000;
+  const vnDate = (daysAgo) =>
+    new Date(Date.now() + VN_OFFSET - daysAgo * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
+  const sevenDaysAgo = new Date(`${vnDate(6)}T00:00:00+07:00`);
 
   const recentRevenueAgg = await ShopOrder.aggregate([
     {
@@ -165,7 +197,7 @@ const getStats = async () => {
     {
       $group: {
         _id: {
-          $dateToString: { format: "%Y-%m-%d", date: "$createdAt" },
+          $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: "+07:00" },
         },
         revenue: {
           $sum: {
@@ -184,9 +216,7 @@ const getStats = async () => {
   // Format 7 ngày liên tục
   const recentRevenue = [];
   for (let i = 6; i >= 0; i--) {
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    const dateStr = d.toISOString().split("T")[0];
+    const dateStr = vnDate(i);
     const found = recentRevenueAgg.find((r) => r._id === dateStr);
     recentRevenue.push({
       date: dateStr,

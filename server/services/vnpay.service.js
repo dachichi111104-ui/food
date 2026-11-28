@@ -31,7 +31,8 @@ const buildPaymentUrl = ({
     returnUrl = "https://food-f18t.onrender.com/api/payments/vnpay/return";
   }
 
-  const createDate = moment().format("YYYYMMDDHHmmss");
+  // VNPay yêu cầu giờ Việt Nam (GMT+7), không phụ thuộc múi giờ máy chủ
+  const createDate = moment().utcOffset(7).format("YYYYMMDDHHmmss");
 
   let vnp_Params = {
     vnp_Version: "2.1.0",

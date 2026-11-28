@@ -1,5 +1,9 @@
 const { Cart, CartItem, ProductVariant, Product, Shop } = require("../models");
 const ApiError = require("../utils/ApiError");
+const { parseLocation, quoteShipping, MAX_DELIVERY_KM } = require("../utils/geo");
+
+const SINGLE_SHOP_MESSAGE =
+  "Mỗi đơn hàng chỉ đặt được món của 1 quán. Vui lòng chọn món của một quán để thanh toán.";
 
 const getOrCreateCart = async (userId) => {
   let cart = await Cart.findOne({ user_id: userId });
@@ -9,36 +13,64 @@ const getOrCreateCart = async (userId) => {
   return cart;
 };
 
-const addItem = async (userId, { variant_id, quantity }) => {
-  const variant = await ProductVariant.findOne({ _id: variant_id, is_active: true });
-  if (!variant) {
-    throw new ApiError(404, "Product variant not found");
+/** Lấy variant còn bán được (món đang hiển thị, quán đã duyệt), nếu không thì báo lỗi. */
+const getSellableVariant = async (variantId) => {
+  const variant = await ProductVariant.findOne({ _id: variantId, is_active: true });
+  const product = variant && (await Product.findOne({ _id: variant.product_id, is_active: true }));
+  const shop = product && (await Shop.findOne({ _id: product.shop_id, status: "approved" }));
+  if (!shop) {
+    throw new ApiError(404, "Món ăn này hiện không còn bán");
   }
+  return { variant, product, shop };
+};
 
+const assertEnoughStock = (variant, product, quantity) => {
+  const available = Math.max(0, variant.stock - variant.reserved_quantity);
+  if (quantity > available) {
+    throw new ApiError(
+      409,
+      available > 0
+        ? `"${product.name}" (${variant.name}) chỉ còn ${available} phần`
+        : `"${product.name}" (${variant.name}) đã hết hàng`
+    );
+  }
+};
+
+const addItem = async (userId, { variant_id, quantity, note }) => {
+  const qty = Number(quantity);
+  const { variant, product } = await getSellableVariant(variant_id);
   const cart = await getOrCreateCart(userId);
 
   const existing = await CartItem.findOne({ cart_id: cart._id, variant_id });
+  const nextQuantity = (existing?.quantity || 0) + qty;
+  assertEnoughStock(variant, product, nextQuantity);
+
+  const cleanNote = typeof note === "string" ? note.trim().slice(0, 200) : "";
+
   if (existing) {
-    existing.quantity += quantity;
+    existing.quantity = nextQuantity;
+    if (cleanNote) existing.note = cleanNote;
     await existing.save();
     return existing;
   }
 
-  const item = await CartItem.create({
-    cart_id: cart._id,
-    variant_id,
-    quantity,
-  });
-  return item;
+  return CartItem.create({ cart_id: cart._id, variant_id, quantity: qty, note: cleanNote });
 };
 
-const updateItem = async (userId, itemId, quantity) => {
+const updateItem = async (userId, itemId, quantity, note) => {
   const cart = await getOrCreateCart(userId);
   const item = await CartItem.findOne({ _id: itemId, cart_id: cart._id });
   if (!item) {
-    throw new ApiError(404, "Cart item not found");
+    throw new ApiError(404, "Không tìm thấy món trong giỏ hàng");
   }
-  item.quantity = quantity;
+  const qty = Number(quantity);
+  // Chỉ kiểm tra tồn kho khi tăng số lượng, giảm thì luôn cho phép
+  if (qty > item.quantity) {
+    const { variant, product } = await getSellableVariant(item.variant_id);
+    assertEnoughStock(variant, product, qty);
+  }
+  item.quantity = qty;
+  if (typeof note === "string") item.note = note.trim().slice(0, 200);
   await item.save();
   return item;
 };
@@ -47,7 +79,7 @@ const removeItem = async (userId, itemId) => {
   const cart = await getOrCreateCart(userId);
   const item = await CartItem.findOneAndDelete({ _id: itemId, cart_id: cart._id });
   if (!item) {
-    throw new ApiError(404, "Cart item not found");
+    throw new ApiError(404, "Không tìm thấy món trong giỏ hàng");
   }
   return item;
 };
@@ -58,7 +90,7 @@ const removeItem = async (userId, itemId) => {
  */
 const getCartDetail = async (userId) => {
   const cart = await getOrCreateCart(userId);
-  const items = await CartItem.find({ cart_id: cart._id });
+  const items = await CartItem.find({ cart_id: cart._id }).sort({ createdAt: 1 });
 
   const variantIds = items.map((i) => i.variant_id);
   const variants = await ProductVariant.find({ _id: { $in: variantIds } });
@@ -78,14 +110,30 @@ const getCartDetail = async (userId) => {
       ? shops.find((s) => s._id.toString() === product.shop_id.toString())
       : null;
 
+    const available = variant ? Math.max(0, variant.stock - variant.reserved_quantity) : 0;
+    let unavailableReason = null;
+    if (!variant?.is_active || !product?.is_active) unavailableReason = "Món đã ngừng bán";
+    else if (shop?.status !== "approved") unavailableReason = "Quán tạm ngừng hoạt động";
+    else if (available <= 0) unavailableReason = "Hết hàng";
+    else if (item.quantity > available) unavailableReason = `Chỉ còn ${available} phần`;
+
     return {
       item_id: item._id,
       quantity: item.quantity,
-      variant: variant
-        ? { id: variant._id, name: variant.name, price: variant.price, available: variant.stock - variant.reserved_quantity }
-        : null,
+      note: item.note || "",
+      variant: variant ? { id: variant._id, name: variant.name, price: variant.price, available } : null,
       product: product ? { id: product._id, name: product.name, image_url: product.image_url } : null,
-      shop: shop ? { id: shop._id, _id: shop._id, name: shop.name } : null,
+      shop: shop
+        ? {
+            id: shop._id,
+            _id: shop._id,
+            name: shop.name,
+            address: shop.address,
+            location: parseLocation(shop),
+          }
+        : null,
+      is_available: !unavailableReason,
+      unavailable_reason: unavailableReason,
       line_total: variant ? variant.price * item.quantity : 0,
     };
   });
@@ -98,63 +146,100 @@ const getCartDetail = async (userId) => {
   };
 };
 
+const toIdList = (value) => {
+  if (!value) return [];
+  const list = Array.isArray(value) ? value : String(value).split(",");
+  return [...new Set(list.map((id) => String(id).trim()).filter(Boolean))];
+};
+
 /**
- * CỐT LÕI MULTI-VENDOR: nhóm cart items theo shop_id.
- * Dùng chung cho cả "preview checkout" (Phase 4) và "checkout thật" (Phase 5).
- * Trả về mảng group, mỗi group tương ứng với 1 ShopOrder sẽ được tạo.
+ * Gom các món được chọn thành ĐÚNG MỘT nhóm quán (1 đơn hàng = 1 quán).
+ * Dùng chung cho "xem trước thanh toán" và "đặt hàng thật".
+ * Vẫn trả về mảng shopOrders (luôn 1 phần tử) để giữ nguyên định dạng API.
  */
-const getCartGroupedByShop = async (userId, targetShopId = null) => {
+const getCheckoutGroup = async (userId, { shopId = null, itemIds = null, location = null } = {}) => {
   const cartDetail = await getCartDetail(userId);
 
   if (cartDetail.items.length === 0) {
     throw new ApiError(400, "Giỏ hàng của bạn đang trống.");
   }
 
-  // Kiểm tra toàn vẹn dữ liệu: nếu có item nào bị null variant/product/shop
-  // (vì sản phẩm đã bị xoá/deactivate) thì báo lỗi rõ ràng thay vì crash ngầm
-  const invalidItems = cartDetail.items.filter((i) => !i.variant || !i.product || !i.shop);
-  if (invalidItems.length > 0) {
-    throw new ApiError(
-      409,
-      "Một số món trong giỏ hàng hiện không còn khả dụng. Vui lòng xóa trước khi đặt hàng."
-    );
-  }
-
-  let filteredItems = cartDetail.items;
-  if (targetShopId) {
-    filteredItems = cartDetail.items.filter(
-      (i) => i.shop && i.shop.id.toString() === targetShopId.toString()
-    );
-    if (filteredItems.length === 0) {
-      throw new ApiError(404, "Không tìm thấy món ăn của quán này trong giỏ hàng.");
+  let selected = cartDetail.items;
+  const wanted = toIdList(itemIds);
+  if (wanted.length) {
+    selected = selected.filter((i) => wanted.includes(String(i.item_id)));
+    if (selected.length !== wanted.length) {
+      throw new ApiError(409, "Giỏ hàng đã thay đổi, vui lòng kiểm tra lại giỏ hàng.");
     }
   }
 
-  const groupsMap = new Map();
-
-  for (const item of filteredItems) {
-    const shopId = item.shop.id.toString();
-    if (!groupsMap.has(shopId)) {
-      groupsMap.set(shopId, {
-        shop_id: item.shop.id,
-        shop_name: item.shop.name,
-        items: [],
-        subtotal_amount: 0,
-        shipping_fee: 15000, // phí cố định theo từng quán (1 đơn = 1 quán = 15k)
-      });
+  if (shopId) {
+    const ofShop = selected.filter((i) => i.shop && String(i.shop.id) === String(shopId));
+    if (wanted.length && ofShop.length !== selected.length) {
+      throw new ApiError(400, SINGLE_SHOP_MESSAGE);
     }
-    const group = groupsMap.get(shopId);
-    group.items.push(item);
-    group.subtotal_amount += item.line_total;
+    selected = ofShop;
   }
 
-  const shopOrders = Array.from(groupsMap.values());
-  const order_total = shopOrders.reduce(
-    (sum, g) => sum + g.subtotal_amount + g.shipping_fee,
-    0
-  );
+  if (selected.length === 0) {
+    throw new ApiError(404, "Không tìm thấy món ăn cần thanh toán trong giỏ hàng.");
+  }
 
-  return { shopOrders, order_total };
+  const shopIds = new Set(selected.filter((i) => i.shop).map((i) => String(i.shop.id)));
+  if (shopIds.size > 1) {
+    throw new ApiError(400, SINGLE_SHOP_MESSAGE);
+  }
+
+  const invalid = selected.find((i) => !i.is_available);
+  if (invalid) {
+    const name = invalid.product?.name || "Một món trong giỏ";
+    throw new ApiError(409, `${name}: ${invalid.unavailable_reason}. Vui lòng cập nhật giỏ hàng.`);
+  }
+
+  const group = buildGroup(selected, location);
+  return { shopOrders: [group], order_total: group.subtotal_amount + group.shipping_fee };
+};
+
+const buildGroup = (items, location) => {
+  const shop = items[0].shop;
+  const subtotal = items.reduce((sum, i) => sum + i.line_total, 0);
+  const quote = quoteShipping(shop.location, location);
+
+  return {
+    shop_id: shop.id,
+    shop_name: shop.name,
+    shop_address: shop.address,
+    shop_location: shop.location,
+    items,
+    subtotal_amount: subtotal,
+    shipping_fee: quote.shipping_fee,
+    distance_km: quote.distance_km,
+    out_of_range: quote.out_of_range,
+    max_delivery_km: MAX_DELIVERY_KM,
+  };
+};
+
+/**
+ * Xem trước thanh toán. Chưa chỉ định quán/món mà giỏ có nhiều quán thì trả về
+ * từng quán để người dùng CHỌN MỘT (việc đặt hàng luôn chỉ nhận 1 quán).
+ */
+const getCheckoutPreview = async (userId, options = {}) => {
+  if (!options.shopId && !toIdList(options.itemIds).length) {
+    const { items } = await getCartDetail(userId);
+    const sellable = items.filter((i) => i.is_available);
+    const shopIds = [...new Set(sellable.map((i) => String(i.shop.id)))];
+    if (shopIds.length > 1) {
+      const shopOrders = shopIds.map((id) =>
+        buildGroup(sellable.filter((i) => String(i.shop.id) === id), options.location)
+      );
+      return {
+        shopOrders,
+        requires_shop_choice: true,
+        order_total: shopOrders.reduce((sum, g) => sum + g.subtotal_amount + g.shipping_fee, 0),
+      };
+    }
+  }
+  return getCheckoutGroup(userId, options);
 };
 
 module.exports = {
@@ -163,5 +248,7 @@ module.exports = {
   updateItem,
   removeItem,
   getCartDetail,
-  getCartGroupedByShop,
+  getCheckoutGroup,
+  getCheckoutPreview,
+  SINGLE_SHOP_MESSAGE,
 };

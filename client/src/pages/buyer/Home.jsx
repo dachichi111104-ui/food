@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
+import LeafletMap from "../../components/LeafletMap";
+import { toPoint, haversineKm, getCurrentPosition } from "../../utils/map";
 import { listShops, listPublicCategories } from "../../services/shop.service";
 import { toggleFavorite } from "../../services/favorite.service";
 import BannerCarousel from "../../components/BannerCarousel";
@@ -8,7 +10,7 @@ import { useAuth } from "../../context/AuthContext";
 import {
   Search, MapPin, Star, ChevronRight, Utensils,
   Zap, Shield, Store, ArrowRight, LayoutGrid, Heart, SlidersHorizontal,
-  Coffee, Soup, Cake, Flame, Briefcase, Leaf, X, Check
+  Coffee, Soup, Cake, Flame, Briefcase, Leaf, X, Map as MapIcon, Navigation, Loader2
 } from "lucide-react";
 
 /* ── Gradients cho shop card placeholder ── */
@@ -55,7 +57,19 @@ const CITIES = [
   { value: "Cần Thơ", label: "Cần Thơ" },
 ];
 
+const PRICE_FILTERS = {
+  all: () => true,
+  under50: (p) => p > 0 && p < 50000,
+  "50to100": (p) => p >= 50000 && p <= 100000,
+  above100: (p) => p > 100000,
+};
+
 const Home = () => {
+  const navigate = useNavigate();
+  const [showMap, setShowMap] = useState(false);
+  const [myLocation, setMyLocation] = useState(null);
+  const [locating, setLocating] = useState(false);
+  const [locationError, setLocationError] = useState("");
   const { user } = useAuth();
   const [shops, setShops]               = useState([]);
   const [categories, setCategories]     = useState([]);
@@ -82,17 +96,13 @@ const Home = () => {
     setLoading(true);
     setError("");
     try {
-      const params = {};
+      const params = { limit: 60 };
       if (searchTerm) params.search = searchTerm;
       if (categoryId) params.category_id = categoryId;
       if (city) params.city = city;
       const data = await listShops(params);
 
-      let resultShops = data.shops || [];
-      if (minRating > 0) {
-        resultShops = resultShops.filter((s) => s.rating >= minRating);
-      }
-      setShops(resultShops);
+      setShops(data.shops || []);
     } catch {
       setError("Không tải được danh sách quán ăn. Vui lòng thử lại.");
     } finally {
@@ -102,7 +112,7 @@ const Home = () => {
 
   useEffect(() => {
     fetchShops(search, activeCategory?._id || null, cityFilter);
-  }, [activeCategory, cityFilter, minRating]);
+  }, [activeCategory, cityFilter]);
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -120,7 +130,42 @@ const Home = () => {
     setCityFilter("");
     setMinRating(0);
     setPriceRange("all");
+    setMyLocation(null);
+    fetchShops("", null, "");
   };
+
+  const handleNearMe = async () => {
+    if (myLocation) {
+      setMyLocation(null);
+      return;
+    }
+    setLocating(true);
+    setLocationError("");
+    try {
+      setMyLocation(await getCurrentPosition());
+    } catch (err) {
+      setLocationError(err.message);
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  // Lọc theo sao / giá và sắp xếp theo khoảng cách ngay trên dữ liệu đã tải
+  let visibleShops = shops
+    .filter((s) => (minRating ? s.rating >= minRating : true))
+    .filter((s) => PRICE_FILTERS[priceRange](s.avg_price))
+    .map((s) => {
+      const point = toPoint(s);
+      return { ...s, point, distance: myLocation && point ? haversineKm(myLocation, point) : null };
+    });
+  if (myLocation) {
+    visibleShops = [...visibleShops].sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
+  }
+
+  const mapMarkers = [
+    ...visibleShops.filter((s) => s.point).map((s) => ({ id: s._id, type: "shop", ...s.point, label: s.name })),
+    ...(myLocation ? [{ id: "me", type: "me", ...myLocation, label: "Vị trí của bạn" }] : []),
+  ];
 
   return (
     <div>
@@ -182,7 +227,7 @@ const Home = () => {
 
             <div style={{ marginTop: 24, display: "flex", gap: 10, justifyContent: "flex-end" }}>
               <button className="btn btn-outline" onClick={handleReset}>Xóa bộ lọc</button>
-              <button className="btn btn-primary" onClick={() => { fetchShops(search, activeCategory?._id, cityFilter); setShowFilterModal(false); }}>
+              <button className="btn btn-primary" onClick={() => setShowFilterModal(false)}>
                 Áp dụng
               </button>
             </div>
@@ -343,8 +388,41 @@ const Home = () => {
                   : "Quán ăn nổi bật"}
               </h2>
             </div>
-            {!loading && <span className="text-muted text-sm">{shops.length} quán</span>}
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              {!loading && <span className="text-muted text-sm">{visibleShops.length} quán</span>}
+              <button type="button" className={`btn ${myLocation ? "btn-primary" : "btn-outline"} btn-sm`} onClick={handleNearMe} disabled={locating}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                {locating ? <Loader2 size={14} className="spin" /> : <Navigation size={14} />} Gần tôi
+              </button>
+              <button type="button" className={`btn ${showMap ? "btn-primary" : "btn-outline"} btn-sm`} onClick={() => setShowMap((v) => !v)}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <MapIcon size={14} /> {showMap ? "Ẩn bản đồ" : "Bản đồ quán"}
+              </button>
+            </div>
           </div>
+
+          {locationError && <div className="alert alert-error" style={{ marginBottom: 16 }}>{locationError}</div>}
+          {error && <div className="alert alert-error" style={{ marginBottom: 16 }}>{error}</div>}
+
+          {showMap && !loading && (
+            <div style={{ marginBottom: 24 }}>
+              <LeafletMap markers={mapMarkers} height={380}
+                onMarkerClick={(m) => m.type === "shop" && navigate(`/shops/${m.id}`)} />
+              <p className="text-muted" style={{ fontSize: 12.5, marginTop: 8 }}>
+                Bấm vào ghim 🍜 để mở quán.
+                {visibleShops.some((s) => !s.point) && ` ${visibleShops.filter((s) => !s.point).length} quán chưa có vị trí trên bản đồ.`}
+              </p>
+            </div>
+          )}
+
+          {!loading && !error && visibleShops.length === 0 && (
+            <div className="empty-state card card-body" style={{ padding: 48 }}>
+              <div style={{ marginBottom: 16 }}><Search size={40} style={{ opacity: 0.25, margin: "0 auto" }} /></div>
+              <div className="empty-state-title">Không tìm thấy quán phù hợp</div>
+              <p className="empty-state-desc" style={{ marginBottom: 16 }}>Thử từ khóa khác hoặc xóa bớt bộ lọc.</p>
+              <button className="btn btn-outline btn-sm" onClick={handleReset}>Xóa bộ lọc</button>
+            </div>
+          )}
 
           {loading && (
             <div className="grid-restaurants">
@@ -352,9 +430,9 @@ const Home = () => {
             </div>
           )}
 
-          {!loading && !error && shops.length > 0 && (
+          {!loading && !error && visibleShops.length > 0 && (
             <div className="grid-restaurants">
-              {shops.map((shop) => (
+              {visibleShops.map((shop) => (
                 <Link key={shop._id} to={`/shops/${shop._id}`} className="restaurant-card">
                   <div className="restaurant-card-cover" style={{
                     background: shop.cover_url ? undefined : pickCover(shop._id),
@@ -385,6 +463,11 @@ const Home = () => {
                       ) : (
                         <span className="badge" style={{ background: "var(--color-cream-mid)", color: "var(--color-muted)", fontSize: 11 }}>
                           Mới
+                        </span>
+                      )}
+                      {shop.distance != null && (
+                        <span style={{ fontSize: 12, color: "var(--color-primary)", fontWeight: 700 }}>
+                          {shop.distance.toFixed(1)} km
                         </span>
                       )}
                       {shop.order_count > 0 && (

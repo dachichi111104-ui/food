@@ -1,6 +1,9 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { createPayment } from "../../services/payment.service";
+import { getOrderDetail } from "../../services/order.service";
+import { useAuth } from "../../context/AuthContext";
+import { useCart } from "../../context/CartContext";
 import {
   CheckCircle2,
   XCircle,
@@ -22,22 +25,40 @@ const PaymentResult = () => {
   const statusParam = searchParams.get("status");
   const isSuccessParam = searchParams.get("success");
   const queryError = searchParams.get("error");
-  const success =
+  const claimedSuccess =
     isCod ||
     code === "00" ||
     statusParam === "SUCCESS" ||
     isSuccessParam === "true";
 
+  const { user } = useAuth();
+  const { refreshCartCount } = useCart();
+  const [order, setOrder] = useState(null);
+  const [checking, setChecking] = useState(Boolean(orderId && user?.role === "buyer"));
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState(queryError || "");
 
   useEffect(() => {
+    refreshCartCount();
+    if (!orderId || user?.role !== "buyer") return;
+    getOrderDetail(orderId)
+      .then((data) => setOrder(data.order))
+      .catch(() => {})
+      .finally(() => setChecking(false));
+  }, [orderId, user]);
+
+  // Khi đọc được đơn thật thì tin theo đơn, tham số trên URL chỉ dùng khi không đọc được
+  const success = order
+    ? order.status !== "CANCELLED" && (order.payment_method === "COD" || order.payment_status === "PAID")
+    : claimedSuccess;
+
+  useEffect(() => {
     // Chỉ tự động điều hướng khi thanh toán thành công
-    if (success) {
-      const timer = setTimeout(() => navigate("/orders"), 6000);
+    if (success && !checking) {
+      const timer = setTimeout(() => navigate(orderId ? `/orders/${orderId}` : "/orders"), 6000);
       return () => clearTimeout(timer);
     }
-  }, [success, navigate]);
+  }, [success, checking, orderId, navigate]);
 
   const handleRetryPayment = async () => {
     if (!orderId) return;
@@ -55,6 +76,14 @@ const PaymentResult = () => {
       setRetrying(false);
     }
   };
+
+  if (checking) {
+    return (
+      <div className="container" style={{ padding: "60px 32px" }}>
+        <div className="spinner-wrap"><div className="spinner" /><span>Đang kiểm tra kết quả đơn hàng...</span></div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -104,6 +133,8 @@ const PaymentResult = () => {
               ? isCod
                 ? "Đơn hàng của bạn đã được ghi nhận. Quán sẽ chuẩn bị món ăn ngay và shipper sẽ thu tiền mặt khi giao tới."
                 : "Đơn hàng của bạn đã được thanh toán thành công qua VNPay. Chúng tôi sẽ chuẩn bị món ăn ngay cho bạn."
+              : order?.status === "CANCELLED"
+              ? "Đơn hàng này đã bị hủy. Nếu tài khoản của bạn đã bị trừ tiền, khoản tiền sẽ được chuyển sang chờ hoàn."
               : "Bạn chưa hoàn tất thanh toán VNPay hoặc giao dịch đã bị tạm dừng. Đơn hàng của bạn vẫn đang được lưu ở trạng thái 'Chờ thanh toán'."}
           </p>
 
@@ -113,7 +144,7 @@ const PaymentResult = () => {
             </div>
           )}
 
-          {!success && (
+          {!success && order?.status !== "CANCELLED" && (
             <div
               style={{
                 marginBottom: 20,
@@ -142,11 +173,11 @@ const PaymentResult = () => {
             {success ? (
               <>
                 <Link
-                  to="/orders"
+                  to={orderId ? `/orders/${orderId}` : "/orders"}
                   className="btn btn-primary btn-block"
                   style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}
                 >
-                  <ClipboardList size={16} /> Xem đơn hàng của tôi
+                  <ClipboardList size={16} /> Theo dõi đơn hàng
                 </Link>
                 <Link
                   to="/"
@@ -158,7 +189,7 @@ const PaymentResult = () => {
               </>
             ) : (
               <>
-                {orderId && (
+                {orderId && order?.status !== "CANCELLED" && (
                   <button
                     onClick={handleRetryPayment}
                     disabled={retrying}

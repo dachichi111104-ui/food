@@ -1,20 +1,13 @@
-const Message = require("../models/Message.model");
-const User = require("../models/User.model");
-const ShopOrder = require("../models/ShopOrder.model");
-const Order = require("../models/Order.model");
-const Shipment = require("../models/Shipment.model");
-const Shop = require("../models/Shop.model");
+const { Message, User, ShopOrder, Order, Shipment } = require("../models");
 const ApiError = require("../utils/ApiError");
+
+const CHAT_ROLES = ["buyer", "seller", "shipper"];
+const CLOSED_STATUSES = ["COMPLETED", "CANCELLED", "REFUNDING", "REFUNDED", "DELIVERED"];
 
 /**
  * Validate user membership in an order and verify channel permission based on order status
  */
 async function validateOrderChatPermission(userId, userRole, orderId, targetRole, action = "send") {
-  if (!orderId) {
-    if (userRole === "admin" || targetRole === "admin") return null;
-    throw new ApiError(400, "Vui lòng chọn đơn hàng để trò chuyện.");
-  }
-
   // Find shop order
   let shopOrder = await ShopOrder.findById(orderId).populate("shop_id");
   let parentOrder = null;
@@ -35,7 +28,7 @@ async function validateOrderChatPermission(userId, userRole, orderId, targetRole
 
   const actualOrderId = shopOrder ? shopOrder._id : parentOrder._id;
   const buyerId = parentOrder ? parentOrder.user_id?.toString() : null;
-  const sellerOwnerId = (shopOrder?.shop_id?.user_id || shopOrder?.shop_id?.owner_id)?.toString();
+  const sellerOwnerId = shopOrder?.shop_id?.user_id?.toString();
 
   // Find shipment to check assigned shipper
   const shipment = shopOrder ? await Shipment.findOne({ shop_order_id: shopOrder._id }) : null;
@@ -63,16 +56,14 @@ async function validateOrderChatPermission(userId, userRole, orderId, targetRole
   const orderStatus = shopOrder ? shopOrder.status : parentOrder?.status;
 
   // 2. Action Check: Cannot send new messages on closed/cancelled orders
-  if (action === "send") {
-    if (["COMPLETED", "CANCELLED", "REFUNDED", "DELIVERED"].includes(orderStatus)) {
+  if (action === "send" && userRole !== "admin") {
+    if (CLOSED_STATUSES.includes(orderStatus)) {
       throw new ApiError(400, "Đơn hàng đã kết thúc hoặc bị hủy. Cuộc trò chuyện chỉ có thể xem lại lịch sử.");
     }
 
     // 3. Channel Pairing Availability by Order State
-    if (targetRole === "shipper" || userRole === "shipper") {
-      if (!shipperId && userRole !== "admin") {
-        throw new ApiError(400, "Đơn hàng chưa được phân công Shipper, chưa thể nhắn với Shipper.");
-      }
+    if (targetRole === "shipper" && !shipperId) {
+      throw new ApiError(400, "Đơn hàng chưa được phân công Shipper, chưa thể nhắn với Shipper.");
     }
   }
 
@@ -86,104 +77,131 @@ async function validateOrderChatPermission(userId, userRole, orderId, targetRole
   };
 }
 
+const shortCode = (id) => `#${id.toString().slice(-6).toUpperCase()}`;
+
 const sendMessage = async (senderId, payload) => {
   const sender = await User.findById(senderId);
   if (!sender) throw new ApiError(404, "Không tìm thấy thông tin người gửi.");
 
-  const { target_role, text, order_id, order_code } = payload;
-  if (!text || !text.trim()) throw new ApiError(400, "Nội dung tin nhắn không được để trống.");
+  const { target_role, order_id, recipient_id } = payload;
+  const text = typeof payload.text === "string" ? payload.text.trim() : "";
+  if (!text) throw new ApiError(400, "Nội dung tin nhắn không được để trống.");
+  if (text.length > 1000) throw new ApiError(400, "Tin nhắn tối đa 1000 ký tự.");
 
-  const perm = await validateOrderChatPermission(senderId, sender.role, order_id, target_role, "send");
-
-  const message = await Message.create({
+  const base = {
     sender_id: senderId,
     sender_name: sender.name,
     sender_role: sender.role,
-    target_role,
-    order_id: perm?.actualOrderId || order_id || null,
-    order_code: order_code || (perm?.actualOrderId ? `#${perm.actualOrderId.toString().slice(-6).toUpperCase()}` : ""),
-    shop_id: perm?.shopOrder?.shop_id?._id || null,
-    shop_name: perm?.shopName || payload.shop_name || "",
-    text: text.trim(),
-  });
+    text,
+  };
 
-  return message;
+  // 1. Người dùng nhắn cho Admin hỗ trợ: hội thoại riêng, không gắn vào chat của đơn hàng
+  if (target_role === "admin" && sender.role !== "admin") {
+    return Message.create({ ...base, target_role: "admin" });
+  }
+
+  // 2. Admin trả lời riêng một người dùng
+  if (sender.role === "admin" && recipient_id) {
+    const recipient = await User.findById(recipient_id);
+    if (!recipient || recipient.role === "admin") {
+      throw new ApiError(404, "Không tìm thấy người nhận.");
+    }
+    return Message.create({ ...base, target_role: recipient.role, recipient_id: recipient._id });
+  }
+
+  // Thông báo chung của Admin tới một nhóm vai trò
+  if (sender.role === "admin" && !order_id && CHAT_ROLES.includes(target_role)) {
+    return Message.create({ ...base, target_role });
+  }
+
+  // 3. Chat theo đơn hàng giữa Khách - Quán - Tài xế
+  if (!order_id) throw new ApiError(400, "Vui lòng chọn đơn hàng để trò chuyện.");
+  if (!CHAT_ROLES.includes(target_role) || target_role === sender.role) {
+    throw new ApiError(400, "Người nhận không hợp lệ.");
+  }
+
+  const perm = await validateOrderChatPermission(senderId, sender.role, order_id, target_role, "send");
+
+  return Message.create({
+    ...base,
+    target_role,
+    order_id: perm.actualOrderId,
+    order_code: shortCode(perm.actualOrderId),
+    shop_id: perm.shopOrder?.shop_id?._id || null,
+    shop_name: perm.shopName,
+  });
 };
+
+/** Hội thoại hỗ trợ giữa 1 người dùng và Admin */
+const supportThreadFilter = (userId) => ({
+  $or: [
+    { sender_id: userId, target_role: "admin" },
+    { recipient_id: userId, sender_role: "admin" },
+  ],
+});
 
 const listMessages = async (userId, userRole, query = {}) => {
-  const { target_role, order_id, limit = 100 } = query;
+  const { target_role, order_id, user_id } = query;
+  const limit = Math.min(Math.max(Number(query.limit) || 100, 1), 300);
 
-  let perm = null;
-  if (order_id) {
-    perm = await validateOrderChatPermission(userId, userRole, order_id, target_role, "view");
+  let filter;
+
+  if (userRole === "admin" && user_id) {
+    filter = supportThreadFilter(user_id);
+  } else if (userRole !== "admin" && target_role === "admin") {
+    filter = supportThreadFilter(userId);
+  } else if (order_id) {
+    const perm = await validateOrderChatPermission(userId, userRole, order_id, target_role, "view");
+    const ids = [perm.actualOrderId, perm.parentOrder?._id].filter(Boolean);
+    filter = { order_id: { $in: ids } };
+
+    // Chỉ trả về đúng cặp hội thoại mà người xem tham gia
+    if (userRole !== "admin") {
+      filter.$or = CHAT_ROLES.includes(target_role)
+        ? [
+            { sender_role: userRole, target_role },
+            { sender_role: target_role, target_role: userRole },
+            { sender_role: "admin", target_role: userRole },
+          ]
+        : [{ sender_role: userRole }, { target_role: userRole }];
+    }
+  } else if (userRole === "admin") {
+    filter = target_role ? { target_role } : {};
+  } else {
+    // Không có đơn hàng: chỉ được xem tin nhắn của chính mình
+    filter = { $or: [{ sender_id: userId }, { recipient_id: userId }] };
   }
 
-  const filter = {};
-
-  if (order_id) {
-    const ids = [order_id];
-    if (perm?.actualOrderId && !ids.some((id) => id.toString() === perm.actualOrderId.toString())) {
-      ids.push(perm.actualOrderId);
-    }
-    if (perm?.parentOrder?._id && !ids.some((id) => id.toString() === perm.parentOrder._id.toString())) {
-      ids.push(perm.parentOrder._id);
-    }
-    filter.order_id = ids.length === 1 ? ids[0] : { $in: ids };
-
-    // Filter pairwise conversation based on roles
-    if (userRole === "buyer" && target_role === "seller") {
-      filter.$or = [
-        { sender_role: "buyer", target_role: "seller" },
-        { sender_role: "seller", target_role: "buyer" },
-        { sender_role: "admin" },
-        { target_role: "admin" },
-      ];
-    } else if (userRole === "buyer" && target_role === "shipper") {
-      filter.$or = [
-        { sender_role: "buyer", target_role: "shipper" },
-        { sender_role: "shipper", target_role: "buyer" },
-        { sender_role: "admin" },
-        { target_role: "admin" },
-      ];
-    } else if (userRole === "seller" && target_role === "buyer") {
-      filter.$or = [
-        { sender_role: "seller", target_role: "buyer" },
-        { sender_role: "buyer", target_role: "seller" },
-        { sender_role: "admin" },
-        { target_role: "admin" },
-      ];
-    } else if (userRole === "seller" && target_role === "shipper") {
-      filter.$or = [
-        { sender_role: "seller", target_role: "shipper" },
-        { sender_role: "shipper", target_role: "seller" },
-        { sender_role: "admin" },
-        { target_role: "admin" },
-      ];
-    } else if (userRole === "shipper" && target_role === "buyer") {
-      filter.$or = [
-        { sender_role: "shipper", target_role: "buyer" },
-        { sender_role: "buyer", target_role: "shipper" },
-        { sender_role: "admin" },
-        { target_role: "admin" },
-      ];
-    } else if (userRole === "shipper" && target_role === "seller") {
-      filter.$or = [
-        { sender_role: "shipper", target_role: "seller" },
-        { sender_role: "seller", target_role: "shipper" },
-        { sender_role: "admin" },
-        { target_role: "admin" },
-      ];
-    }
-  } else if (target_role) {
-    filter.target_role = target_role;
-  }
-
-  const messages = await Message.find(filter)
-    .sort({ createdAt: 1 })
-    .limit(Number(limit));
-
-  return messages;
+  // Lấy các tin mới nhất rồi sắp xếp lại theo thời gian tăng dần
+  const messages = await Message.find(filter).sort({ createdAt: -1, _id: -1 }).limit(limit);
+  return messages.reverse();
 };
 
-module.exports = { sendMessage, listMessages };
+/** Admin: danh sách người dùng đã nhắn hỗ trợ, mới nhất trước */
+const listSupportThreads = async () => {
+  const recent = await Message.find({
+    $or: [{ target_role: "admin" }, { sender_role: "admin", recipient_id: { $ne: null } }],
+  })
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(1000)
+    .lean();
 
+  const threads = new Map();
+  for (const m of recent) {
+    const fromAdmin = m.sender_role === "admin";
+    const key = String(fromAdmin ? m.recipient_id : m.sender_id);
+    if (!threads.has(key)) {
+      threads.set(key, { user_id: key, last_text: m.text, last_at: m.createdAt, needs_reply: !fromAdmin });
+    }
+  }
+
+  const users = await User.find({ _id: { $in: [...threads.keys()] } }, { name: 1, role: 1 }).lean();
+  return [...threads.values()]
+    .map((t) => {
+      const user = users.find((u) => String(u._id) === t.user_id);
+      return user ? { ...t, user_name: user.name, user_role: user.role } : null;
+    })
+    .filter(Boolean);
+};
+
+module.exports = { sendMessage, listMessages, listSupportThreads };

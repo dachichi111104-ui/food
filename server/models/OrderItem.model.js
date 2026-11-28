@@ -16,6 +16,7 @@ const orderItemSchema = new mongoose.Schema(
     variant_name_snapshot: { type: String, required: true },
     quantity: { type: Number, required: true, min: 1 },
     price_at_order: { type: Number, required: true, min: 0 },
+    note: { type: String, trim: true, maxlength: 200, default: "" },
   },
   { timestamps: true }
 );

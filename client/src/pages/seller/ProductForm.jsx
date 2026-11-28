@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import api from "../../services/api";
-import { createProduct, updateProduct, getProductDetail } from "../../services/product.service";
+import { createProduct, updateProduct, getMyProduct } from "../../services/product.service";
 import DashboardLayout from "../../components/DashboardLayout";
 import { Camera, ArrowLeft, AlertCircle, Plus, Trash2 } from "lucide-react";
 
@@ -9,6 +9,9 @@ const ProductForm = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const isEdit = Boolean(id);
+  const [searchParams] = useSearchParams();
+  const shopId = searchParams.get("shop_id");
+  const listPath = shopId ? `/seller/products?shop_id=${shopId}` : "/seller/products";
   const imageInputRef = useRef(null);
 
   const [categories, setCategories] = useState([]);
@@ -24,15 +27,20 @@ const ProductForm = () => {
   useEffect(() => {
     api.get("/categories").then((res) => setCategories(res.data.categories));
     if (isEdit) {
-      getProductDetail(id).then((data) => {
-        setForm({
-          name: data.product.name,
-          description: data.product.description || "",
-          category_id: data.product.category_id,
-        });
-        setCurrentImageUrl(data.product.image_url || null);
-        setLoading(false);
-      });
+      getMyProduct(id)
+        .then((data) => {
+          setForm({
+            name: data.product.name,
+            description: data.product.description || "",
+            category_id: data.product.category_id,
+          });
+          if (data.variants.length) {
+            setVariants(data.variants.map((v) => ({ _id: v._id, name: v.name, price: v.price, stock: v.stock })));
+          }
+          setCurrentImageUrl(data.product.image_url || null);
+        })
+        .catch((err) => setError(err.response?.data?.message || "Không tải được món ăn"))
+        .finally(() => setLoading(false));
     }
   }, [id]);
 
@@ -62,18 +70,15 @@ const ProductForm = () => {
       fd.append("category_id", form.category_id);
       if (imageFile) fd.append("image", imageFile);
 
-      if (isEdit) {
-        await updateProduct(id, fd);
-      } else {
-        fd.append(
-          "variants",
-          JSON.stringify(
-            variants.map((v) => ({ name: v.name, price: Number(v.price), stock: Number(v.stock) }))
-          )
-        );
-        await createProduct(fd);
-      }
-      navigate("/seller/products");
+      fd.append(
+        "variants",
+        JSON.stringify(
+          variants.map((v) => ({ _id: v._id, name: v.name, price: Number(v.price), stock: Number(v.stock) }))
+        )
+      );
+      if (isEdit) await updateProduct(id, fd);
+      else await createProduct(fd, shopId ? { shop_id: shopId } : undefined);
+      navigate(listPath);
     } catch (err) {
       setError(err.response?.data?.message || "Lưu thất bại");
     } finally {
@@ -97,7 +102,7 @@ const ProductForm = () => {
         <button
           type="button"
           className="btn btn-outline btn-sm"
-          onClick={() => navigate("/seller/products")}
+          onClick={() => navigate(listPath)}
           style={{ marginBottom: 16, display: "inline-flex", alignItems: "center", gap: 6 }}
         >
           <ArrowLeft size={16} /> Quay lại danh sách sản phẩm
@@ -167,12 +172,11 @@ const ProductForm = () => {
               </select>
             </div>
 
-            {!isEdit && (
               <div className="field">
-                <label>Các loại (size / phiên bản)</label>
+                <label>Các loại (tên · giá bán · tồn kho)</label>
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   {variants.map((v, idx) => (
-                    <div key={idx} style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr auto", gap: 8, alignItems: "center" }}>
+                    <div key={v._id || idx} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.8fr) auto", gap: 8, alignItems: "center" }}>
                       <input
                         className="input"
                         placeholder="Tên loại (VD: Thường)"
@@ -197,6 +201,7 @@ const ProductForm = () => {
                         onChange={(e) => handleVariantChange(idx, "stock", e.target.value)}
                         required
                         min="0"
+                        step="1"
                       />
                       {variants.length > 1 && (
                         <button
@@ -215,7 +220,6 @@ const ProductForm = () => {
                   </button>
                 </div>
               </div>
-            )}
 
             {error && <div className="alert alert-error" style={{ display: "flex", alignItems: "center", gap: 6 }}><AlertCircle size={16} /> {error}</div>}
 
@@ -230,7 +234,7 @@ const ProductForm = () => {
               <button
                 type="button"
                 className="btn btn-ghost"
-                onClick={() => navigate("/seller/products")}
+                onClick={() => navigate(listPath)}
               >
                 Huỷ
               </button>

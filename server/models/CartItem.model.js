@@ -13,6 +13,7 @@ const cartItemSchema = new mongoose.Schema(
       required: true,
     },
     quantity: { type: Number, required: true, min: 1 },
+    note: { type: String, trim: true, maxlength: 200, default: "" },
   },
   { timestamps: true }
 );

@@ -8,15 +8,13 @@ const addressSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
-    label: {
-      type: String,
-      enum: ["Nhà", "Trường", "Công ty", "Khác"],
-      default: "Nhà",
-    },
+    // Nhãn tự do: "Nhà", "Trường", "Công ty" hoặc tên người dùng tự đặt
+    label: { type: String, trim: true, maxlength: 40, default: "Nhà" },
     recipient_name: { type: String, required: true, trim: true },
     recipient_phone: { type: String, required: true, trim: true },
     city: { type: String, required: true, trim: true },
-    district: { type: String, required: true, trim: true },
+    // Không bắt buộc: nhiều địa phương đã bỏ cấp quận/huyện
+    district: { type: String, trim: true, default: "" },
     ward: { type: String, required: true, trim: true },
     street: { type: String, trim: true },
     house_number: { type: String, trim: true },
