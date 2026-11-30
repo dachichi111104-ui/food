@@ -1,10 +1,24 @@
 node_modules/
 .env
 .env.local
+.env.*.local
 dist/
 dist-ssr/
+build/
 *.log
+npm-debug.log*
+yarn-debug.log*
 .DS_Store
+Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Local reports, docs and media
+report_*.txt
+search_*.py
+search_*.txt
+*.docx
+*.pptx
+*.zip
+ảnh/
