@@ -1,7 +1,7 @@
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const { OAuth2Client } = require("google-auth-library");
-const { User, Cart } = require("../models");
+const { User, Cart, Shop } = require("../models");
 const { signToken } = require("../utils/jwt.util");
 const ApiError = require("../utils/ApiError");
 const emailService = require("./email.service");
@@ -271,6 +271,64 @@ const sanitizeUser = (user) => ({
   createdAt: user.createdAt,
 });
 
+/* ── Dùng thử (demo): vào thẳng bằng tài khoản mẫu, không cần gõ mật khẩu ──
+ * Chỉ hoạt động khi đặt DEMO_LOGIN_ENABLED=true. Không bao giờ cấp phiên admin.
+ * Tài khoản có thể chỉ định bằng DEMO_BUYER_EMAIL / DEMO_SELLER_EMAIL / DEMO_SHIPPER_EMAIL;
+ * bỏ trống thì tự chọn: người mua demo tự tạo, quán và tài xế lấy tài khoản đã duyệt đầu tiên. */
+const DEMO_ROLES = ["buyer", "seller", "shipper"];
+const DEMO_BUYER_DEFAULT_EMAIL = "demo.buyer@foodgo.vn";
+
+const isDemoEnabled = () => String(process.env.DEMO_LOGIN_ENABLED || "").toLowerCase() === "true";
+
+const demoStatus = () => ({ enabled: isDemoEnabled(), roles: isDemoEnabled() ? DEMO_ROLES : [] });
+
+const findDemoUser = async (role) => {
+  const email = (process.env[`DEMO_${role.toUpperCase()}_EMAIL`] || "").trim().toLowerCase();
+  if (email) return User.findOne({ email, role });
+
+  if (role === "buyer") {
+    let user = await User.findOne({ email: DEMO_BUYER_DEFAULT_EMAIL, role: "buyer" });
+    if (!user) {
+      // Mật khẩu ngẫu nhiên không ai biết: tài khoản này chỉ vào được qua nút Dùng thử
+      user = await User.create({
+        name: "Khách dùng thử",
+        email: DEMO_BUYER_DEFAULT_EMAIL,
+        password_hash: await bcrypt.hash(crypto.randomBytes(24).toString("hex"), 10),
+        role: "buyer",
+        is_verified: true,
+      });
+      await Cart.create({ user_id: user._id });
+    }
+    return user;
+  }
+
+  if (role === "seller") {
+    const shop = await Shop.findOne({ status: "approved" }).sort({ createdAt: 1 });
+    return shop ? User.findOne({ _id: shop.user_id, role: "seller" }) : null;
+  }
+
+  return User.findOne({
+    role: "shipper",
+    is_active: true,
+    $or: [{ shipper_status: "approved" }, { shipper_status: { $exists: false } }],
+  }).sort({ createdAt: 1 });
+};
+
+const loginDemo = async (role) => {
+  if (!isDemoEnabled()) {
+    throw new ApiError(404, "Tính năng dùng thử chưa được bật");
+  }
+  if (!DEMO_ROLES.includes(role)) {
+    throw new ApiError(400, "Vai trò dùng thử không hợp lệ");
+  }
+  const user = await findDemoUser(role);
+  if (!user || !user.is_active) {
+    throw new ApiError(404, "Chưa có tài khoản dùng thử cho vai trò này");
+  }
+  const token = signToken({ id: user._id, role: user.role });
+  return { user: sanitizeUser(user), token };
+};
+
 module.exports = {
   register,
   login,
@@ -281,4 +339,6 @@ module.exports = {
   resetPassword,
   verifyEmail,
   loginWithGoogle,
+  loginDemo,
+  demoStatus,
 };

@@ -124,6 +124,13 @@ export const AuthProvider = ({ children }) => {
     return user;
   };
 
+  const loginDemo = async (role) => {
+    const res = await api.post("/auth/demo-login", { role });
+    const { user, token } = res.data;
+    saveAuthSession(user, token);
+    return user;
+  };
+
   const register = async (data) => {
     const res = await api.post("/auth/register", data);
     const { user, token } = res.data;
@@ -147,7 +154,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, setUser, loading, login, loginGoogle, register, logout }}>
+    <AuthContext.Provider value={{ user, setUser, loading, login, loginGoogle, loginDemo, register, logout }}>
       {showSessionExpiredModal && (
         <SessionExpiredModal onConfirm={handleConfirmSessionExpired} />
       )}

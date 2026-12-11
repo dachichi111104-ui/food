@@ -1,26 +1,53 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { GoogleLogin } from "@react-oauth/google";
+import api from "../../services/api";
 import { Mail, Lock, Eye, EyeOff, Loader2, ChevronRight, Utensils } from "lucide-react";
 
+const DEMO_LABELS = { buyer: "Người mua", seller: "Chủ quán", shipper: "Tài xế" };
+
 const Login = () => {
-  const { login, loginGoogle } = useAuth();
+  const { login, loginGoogle, loginDemo } = useAuth();
   const navigate = useNavigate();
   const [form, setForm] = useState({ email: "", password: "" });
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [demoRoles, setDemoRoles] = useState([]);
+
+  // Nút Dùng thử chỉ hiện khi server bật DEMO_LOGIN_ENABLED
+  useEffect(() => {
+    let alive = true;
+    api.get("/auth/demo-status")
+      .then((r) => { if (alive) setDemoRoles(r.data?.enabled ? r.data.roles || [] : []); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  const goHome = (user) => {
+    if (user.role === "seller") navigate("/seller/shop");
+    else if (user.role === "admin") navigate("/admin/dashboard");
+    else if (user.role === "shipper") navigate("/shipper/orders");
+    else navigate("/");
+  };
+
+  const handleDemo = async (role) => {
+    setLoading(true); setError("");
+    try {
+      goHome(await loginDemo(role));
+    } catch (err) {
+      setError(err.response?.data?.message || "Không vào được tài khoản dùng thử. Máy chủ có thể đang khởi động, hãy thử lại sau ít phút.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true); setError("");
     try {
-      const user = await login(form.email, form.password);
-      if (user.role === "seller") navigate("/seller/shop");
-      else if (user.role === "admin") navigate("/admin/dashboard");
-      else if (user.role === "shipper") navigate("/shipper/orders");
-      else navigate("/");
+      goHome(await login(form.email, form.password));
     } catch (err) {
       setError(err.response?.data?.message || "Email hoặc mật khẩu không đúng");
     } finally {
@@ -160,6 +187,30 @@ const Login = () => {
               }
             </button>
           </form>
+
+
+          {demoRoles.length > 0 && (
+            <div style={{ marginTop: 24, padding: 16, borderRadius: "var(--radius-sm)", border: "1px dashed var(--color-border)", background: "var(--color-bg, #fafafa)" }}>
+              <p style={{ fontSize: 13, fontWeight: 700, marginBottom: 4 }}>Dùng thử không cần mật khẩu</p>
+              <p className="text-muted" style={{ fontSize: 12.5, marginBottom: 12 }}>
+                Vào thẳng bằng tài khoản mẫu để xem từng vai trò.
+              </p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                {demoRoles.map((role) => (
+                  <button
+                    key={role}
+                    type="button"
+                    className="btn btn-outline"
+                    disabled={loading}
+                    onClick={() => handleDemo(role)}
+                    style={{ flex: "1 1 110px", fontSize: 13, fontWeight: 600 }}
+                  >
+                    {DEMO_LABELS[role] || role}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Google OAuth Section */}
           <div style={{ marginTop: 20, textAlign: "center" }}>

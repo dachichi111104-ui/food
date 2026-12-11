@@ -18,6 +18,19 @@ const login = async (req, res, next) => {
   }
 };
 
+const loginDemo = async (req, res, next) => {
+  try {
+    const result = await authService.loginDemo(req.body?.role);
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const demoStatus = (req, res) => {
+  res.status(200).json(authService.demoStatus());
+};
+
 const verifyEmail = async (req, res, next) => {
   try {
     const token = req.params.token || req.query.token || req.body.token;
@@ -90,6 +103,8 @@ const changePassword = async (req, res, next) => {
 module.exports = {
   register,
   login,
+  loginDemo,
+  demoStatus,
   verifyEmail,
   forgotPassword,
   resetPassword,

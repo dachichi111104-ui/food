@@ -14,6 +14,9 @@ const authLimiter = rateLimit(limiterOptions);
 // Đăng nhập: chỉ đếm các lần SAI, đăng nhập đúng không bị khoá
 const loginLimiter = rateLimit({ ...limiterOptions, skipSuccessfulRequests: true });
 
+// Dùng thử: cho phép nhiều lượt hơn đăng nhập thường vì nhà tuyển dụng có thể thử cả 3 vai trò
+const demoLimiter = rateLimit({ ...limiterOptions, max: 60 });
+
 const authController = require("../controllers/auth.controller");
 const authenticate = require("../middlewares/auth.middleware");
 const upload = require("../middlewares/upload.middleware");
@@ -27,6 +30,8 @@ const {
 
 router.post("/register", authLimiter, registerRules, authController.register);
 router.post("/login", loginLimiter, loginRules, authController.login);
+router.get("/demo-status", authController.demoStatus);
+router.post("/demo-login", demoLimiter, authController.loginDemo);
 router.get("/verify-email/:token", authController.verifyEmail);
 router.post("/verify-email", authController.verifyEmail);
 router.post("/forgot-password", authLimiter, forgotPasswordRules, authController.forgotPassword);
