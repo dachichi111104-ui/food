@@ -31,6 +31,16 @@ if (!isLocalDatabase && process.env.SEED_CONFIRM !== "xoa-het") {
 }
 
 const hash = (pw) => bcrypt.hashSync(pw, 10);
+
+// Mật khẩu tài khoản mẫu KHÔNG ghi trong mã nguồn: lấy từ SEED_<VAI_TRÒ>_PASSWORD,
+// thiếu thì sinh ngẫu nhiên và in ra một lần ở cuối lần chạy.
+const generatedPasswords = {};
+const seedPassword = (role) => {
+  const fromEnv = process.env[`SEED_${role.toUpperCase()}_PASSWORD`];
+  if (fromEnv) return fromEnv;
+  if (!generatedPasswords[role]) generatedPasswords[role] = require("crypto").randomBytes(9).toString("base64url");
+  return generatedPasswords[role];
+};
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 
@@ -287,10 +297,17 @@ async function seed() {
 
   /* 1. USERS */
   console.log("👤 Creating users...");
+  const pw = {
+    admin: seedPassword("admin"),
+    seller: seedPassword("seller"),
+    buyer: seedPassword("buyer"),
+    shipper: seedPassword("shipper"),
+  };
+
   await User.create({
     name: "Admin FoodGo",
     email: "admin@foodgo.vn",
-    password_hash: hash("admin123"),
+    password_hash: hash(pw.admin),
     role: "admin",
     phone: "0901000001",
     is_active: true
@@ -300,27 +317,28 @@ async function seed() {
   const sellerDocs = shopDefinitions.map((s, i) => ({
     name: `Chủ Quán ${s.name}`,
     email: `seller${i + 1}@foodgo.vn`,
-    password_hash: hash("seller123"),
+    password_hash: hash(pw.seller),
     role: "seller",
     phone: `09010000${10 + i}`,
     is_active: true
   }));
   const sellers = await User.insertMany(sellerDocs);
 
-  // 5 Specific Buyers requested by User
-  const buyerDocs = [
-    { name: "Lê Ngọc Trinh", email: "2431540114@vaa.edu.vn", password_hash: hash("buyer123"), role: "buyer", phone: "0938379346", is_active: true },
-    { name: "Nguyễn Doãn Ngọc Hân", email: "2431540093@vaa.edu.vn", password_hash: hash("buyer123"), role: "buyer", phone: "0984323432", is_active: true },
-    { name: "Phạm Thị Thanh Trúc", email: "2431540102@vaa.edu.vn", password_hash: hash("buyer123"), role: "buyer", phone: "0989484083", is_active: true },
-    { name: "Trần Đàm Gia Nghi", email: "2431540080@vaa.edu.vn", password_hash: hash("buyer123"), role: "buyer", phone: "0776985586", is_active: true },
-    { name: "Nguyễn Nhật Hoàng", email: "2154810019@vaa.edu.vn", password_hash: hash("buyer123"), role: "buyer", phone: "0909090909", is_active: true }
-  ];
+  // 5 Buyers mẫu (dữ liệu giả, không dùng thông tin người thật)
+  const buyerDocs = Array.from({ length: 5 }, (_, i) => ({
+    name: `Khách Hàng Mẫu ${i + 1}`,
+    email: `buyer${i + 1}@foodgo.vn`,
+    password_hash: hash(pw.buyer),
+    role: "buyer",
+    phone: `09010000${40 + i}`,
+    is_active: true
+  }));
   const buyers = await User.insertMany(buyerDocs);
 
   // 2 Shippers
   const shippers = await User.insertMany([
-    { name: "Nguyễn Tài Lộc", email: "shipper1@foodgo.vn", password_hash: hash("shipper123"), role: "shipper", phone: "0901000030", is_active: true },
-    { name: "Trần Văn Bình", email: "shipper2@foodgo.vn", password_hash: hash("shipper123"), role: "shipper", phone: "0901000031", is_active: true }
+    { name: "Nguyễn Tài Lộc", email: "shipper1@foodgo.vn", password_hash: hash(pw.shipper), role: "shipper", phone: "0901000030", is_active: true },
+    { name: "Trần Văn Bình", email: "shipper2@foodgo.vn", password_hash: hash(pw.shipper), role: "shipper", phone: "0901000031", is_active: true }
   ]);
   console.log(`   ✔ Created ${1 + sellers.length + buyers.length + shippers.length} users\n`);
 
@@ -477,6 +495,11 @@ async function seed() {
   console.log(`  • Products: ${await Product.countDocuments()} (100% ảnh thật từ folder của bạn)`);
   console.log(`  • Product Variants: ${await ProductVariant.countDocuments()}`);
   console.log(`  • Users: ${await User.countDocuments()}`);
+  const printed = Object.entries(generatedPasswords);
+  if (printed.length) {
+    console.log("🔑 Mật khẩu tự sinh (chỉ hiện lần này, hãy lưu lại):");
+    printed.forEach(([role, p]) => console.log(`  • ${role}: ${p}`));
+  }
   console.log("═══════════════════════════════════════════════════════\n");
 
   await mongoose.disconnect();

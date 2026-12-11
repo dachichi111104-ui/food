@@ -64,8 +64,8 @@ test("luồng nghiệp vụ", { timeout: 180000 }, async (t) => {
     return { id: String(u._id), t: signToken({ id: u._id, role: u.role }) };
   };
   const admin = await tok("admin@foodgo.vn");
-  const buyer = await tok("2431540114@vaa.edu.vn");
-  const buyer2 = await tok("2431540093@vaa.edu.vn");
+  const buyer = await tok("buyer1@foodgo.vn");
+  const buyer2 = await tok("buyer2@foodgo.vn");
   const seller1 = await tok("seller1@foodgo.vn");
   const seller2 = await tok("seller2@foodgo.vn");
   const shipper = await tok("shipper1@foodgo.vn");
@@ -119,6 +119,27 @@ test("luồng nghiệp vụ", { timeout: 180000 }, async (t) => {
     ok("me", (await call("GET", "/auth/me", buyer.t)).s === 200);
     ok("no token 401", (await call("GET", "/cart")).s === 401);
     ok("role guard 403", (await call("GET", "/admin/stats", buyer.t)).s === 403);
+  });
+
+  await group("demo login", async () => {
+    delete process.env.DEMO_LOGIN_ENABLED;
+    ok("demo off: status", (await call("GET", "/auth/demo-status")).d?.enabled === false);
+    ok("demo off: login 404", (await call("POST", "/auth/demo-login", null, { role: "buyer" })).s === 404);
+
+    process.env.DEMO_LOGIN_ENABLED = "true";
+    try {
+      ok("demo on: status", (await call("GET", "/auth/demo-status")).d?.enabled === true);
+      for (const role of ["buyer", "seller", "shipper"]) {
+        const r = await call("POST", "/auth/demo-login", null, { role });
+        ok(`demo ${role}: 200 and right role`, r.s === 200 && r.d?.user?.role === role && !!r.d?.token, r.d);
+        ok(`demo ${role}: token works`, (await call("GET", "/auth/me", r.d?.token)).s === 200);
+        ok(`demo ${role}: no password hash leaked`, r.d?.user && r.d.user.password_hash === undefined);
+      }
+      ok("demo admin rejected", (await call("POST", "/auth/demo-login", null, { role: "admin" })).s === 400);
+      ok("demo missing role rejected", (await call("POST", "/auth/demo-login", null, {})).s === 400);
+    } finally {
+      delete process.env.DEMO_LOGIN_ENABLED;
+    }
   });
 
   await group("single-shop", async () => {
